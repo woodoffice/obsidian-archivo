@@ -246,7 +246,7 @@
 .archivo-grid-row {
   display: grid;
   grid-template-columns: var(--a-col1) minmax(0, 1fr);
-  column-gap: var(--a-gutter);
+  gap: 0 var(--a-gutter);
   align-items: start;
 }
 
