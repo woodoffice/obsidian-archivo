@@ -54,6 +54,12 @@ export default class ArchivoPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: 'add-bio',
+      name: 'Add bio for this note',
+      checkCallback: checking => this.withNote(checking, file => void this.addBioOnly(file)),
+    });
+
+    this.addCommand({
       id: 'batch-folder',
       name: 'Review incomplete notes in this folder',
       checkCallback: checking => this.withNote(checking, file => void this.openBatchFolder(file)),
@@ -134,6 +140,40 @@ export default class ArchivoPlugin extends Plugin {
   ): Change[] {
     const values = proposedValues(candidate, { linkMakers: this.settings.linkMakers });
     return planChanges(this.frontmatter(file), this.settings.mapping, values, replace, skip);
+  }
+
+  async addBioOnly(file: TFile): Promise<void> {
+    const content = await this.app.vault.cachedRead(file);
+    if (hasAuthoredBio(content, this.settings.bioHeading)) {
+      new Notice(`This note already has text under ${this.settings.bioHeading}. Use find facts and bio to replace it.`);
+      return;
+    }
+    const loading = new Notice('Looking up bio…', 0);
+    try {
+      const subject = this.subject(file);
+      const { candidates } = await findAll(fetchJson, subject.title, subject, {
+        lang: this.settings.language,
+        sources: this.settings.sources,
+        isCustomQuery: false,
+      });
+      loading.hide();
+      const best = candidates.find(c => c.bios.length > 0);
+      if (!best || !best.bios[0]) {
+        new Notice('Archivo found no bio for this note.');
+        return;
+      }
+      await this.commit(file, best, {
+        replace: new Set(),
+        skip: new Set(['wikidata', 'born', 'died', 'year', 'dateLabel', 'nationality', 'coordinates', 'makers', 'publisher', 'heldIn', 'isbn', 'doi', 'url']),
+        bioText: best.bios[0].text,
+        replaceBio: false,
+        appendCitation: this.settings.appendCitation,
+      });
+    } catch (err) {
+      loading.hide();
+      console.error('Archivo', err);
+      new Notice('Archivo could not reach its sources. Check your connection and try again.');
+    }
   }
 
   async quickFill(file: TFile): Promise<void> {

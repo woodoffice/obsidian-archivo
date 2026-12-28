@@ -71,6 +71,9 @@ export class ArchivoModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass('archivo-modal');
+    // Remove Obsidian's default floating close button so only our grid-aligned close button renders.
+    this.modalEl.querySelector('.modal-close-button')?.remove();
+
     const { contentEl } = this;
     contentEl.empty();
 
@@ -109,7 +112,7 @@ export class ArchivoModal extends Modal {
     });
     this.detailEl = this.bodyEl.createDiv({ cls: 'archivo-detail' });
 
-    // Calm right-aligned footer (no 4-corner visual noise)
+    // Calm right-aligned footer
     const foot = contentEl.createDiv({ cls: 'archivo-foot' });
     this.skipBtn = foot.createEl('button', {
       cls: 'archivo-text-action',
@@ -324,8 +327,7 @@ export class ArchivoModal extends Modal {
       const yr = yearText(c);
       if (yr) top.createSpan({ cls: 'archivo-row-year', text: yr });
 
-      const subText = c.description || c.sourceLabel;
-      row.createDiv({ cls: 'archivo-row-sub', text: subText });
+      row.createDiv({ cls: 'archivo-row-sub', text: c.description || c.sourceLabel });
       row.addEventListener('click', () => this.selectIndex(idx));
     });
 
@@ -349,17 +351,23 @@ export class ArchivoModal extends Modal {
       return;
     }
 
-    // 1. Identity + Bio block (portrait thumbnail for quick recognition + clean prose)
+    // 1. Unified Swiss Grid Row: Left 112px (portrait or label) | Right 1fr (flush-aligned bio)
     const bio = this.activeBio(c);
     if (bio || c.thumbnail || c.description) {
-      const hero = this.detailEl.createDiv({ cls: 'archivo-hero' });
+      const hero = this.detailEl.createDiv({ cls: 'archivo-grid-row archivo-hero' });
+      const leftSlot = hero.createDiv({ cls: 'archivo-left-slot' });
 
       if (c.thumbnail) {
-        const thumb = hero.createEl('img', {
+        const thumb = leftSlot.createEl('img', {
           cls: 'archivo-thumb',
           attr: { src: c.thumbnail, alt: c.title, loading: 'lazy', decoding: 'async' },
         });
-        thumb.addEventListener('error', () => thumb.remove());
+        thumb.addEventListener('error', () => {
+          thumb.remove();
+          leftSlot.createSpan({ cls: 'archivo-ledger-key', text: this.plugin.settings.bioHeading.toLowerCase() });
+        });
+      } else {
+        leftSlot.createSpan({ cls: 'archivo-ledger-key', text: this.plugin.settings.bioHeading.toLowerCase() });
       }
 
       const bioCol = hero.createDiv({ cls: 'archivo-bio' });
@@ -368,10 +376,10 @@ export class ArchivoModal extends Modal {
         const bar = bioCol.createDiv({ cls: 'archivo-bio-bar' });
 
         if (c.bios.length > 1) {
-          const seg = bar.createDiv({ cls: 'archivo-seg', attr: { role: 'tablist' } });
+          const tabs = bar.createDiv({ cls: 'archivo-tabs', attr: { role: 'tablist' } });
           c.bios.forEach((b, i) => {
-            const tab = seg.createEl('button', {
-              cls: `archivo-seg-btn${i === this.bioIndex ? ' is-active' : ''}`,
+            const tab = tabs.createEl('button', {
+              cls: `archivo-tab${i === this.bioIndex ? ' is-active' : ''}`,
               text: b.label,
               attr: { type: 'button', role: 'tab', 'aria-selected': String(i === this.bioIndex) },
             });
@@ -384,18 +392,31 @@ export class ArchivoModal extends Modal {
           bar.createSpan({ cls: 'archivo-meta', text: bio.label });
         }
 
-        const bioToggle = bar.createEl('button', {
-          cls: `archivo-pill-toggle${this.noteHasBio && this.includeBio ? ' is-overwrite' : this.includeBio ? ' is-on' : ''}`,
-          text: this.noteHasBio
-            ? (this.includeBio ? `Replacing ${this.plugin.settings.bioHeading}` : `Keep ${this.plugin.settings.bioHeading}`)
-            : (this.includeBio ? `Add to ${this.plugin.settings.bioHeading}` : 'Skip bio'),
-          attr: { type: 'button', 'aria-pressed': String(this.includeBio) },
-        });
-        bioToggle.addEventListener('click', () => {
-          this.includeBio = !this.includeBio;
-          this.renderDetail();
-          this.renderFooter();
-        });
+        // Only surface an explicit Replace control when the note already has authored prose.
+        // For empty About sections, use the same quiet hover × as property rows.
+        if (this.noteHasBio) {
+          const repBtn = bar.createEl('button', {
+            cls: `archivo-replace-btn${this.includeBio ? ' is-overwrite' : ''}`,
+            text: this.includeBio ? `Replacing ${this.plugin.settings.bioHeading}` : `Replace existing ${this.plugin.settings.bioHeading}`,
+            attr: { type: 'button', 'aria-pressed': String(this.includeBio) },
+          });
+          repBtn.addEventListener('click', () => {
+            this.includeBio = !this.includeBio;
+            this.renderDetail();
+            this.renderFooter();
+          });
+        } else {
+          const skipBioBtn = bar.createEl('button', {
+            cls: `archivo-row-toggle${this.includeBio ? '' : ' is-visible'}`,
+            text: this.includeBio ? '\u00d7' : 'Restore',
+            attr: { type: 'button', 'aria-label': this.includeBio ? 'Skip bio' : 'Include bio' },
+          });
+          skipBioBtn.addEventListener('click', () => {
+            this.includeBio = !this.includeBio;
+            this.renderDetail();
+            this.renderFooter();
+          });
+        }
 
         bioCol.createDiv({
           cls: `archivo-bio-text${this.includeBio ? '' : ' is-dim'}`,
@@ -408,7 +429,7 @@ export class ArchivoModal extends Modal {
       }
     }
 
-    // 2. Borderless Swiss Fact Ledger (monospace ONLY here; omit unchanged `same` rows)
+    // 2. Swiss 2-column Property Ledger (exact same 112px + 24px grid; monospace ONLY here)
     const actionable = this.currentPlan().filter(ch => ch.action !== 'same');
     if (actionable.length > 0) {
       const ledger = this.detailEl.createDiv({ cls: 'archivo-ledger' });
@@ -417,10 +438,14 @@ export class ArchivoModal extends Modal {
       }
     }
 
-    // 3. Clean human-readable Source line (no raw Markdown brackets, no duplicate links)
-    const sourceRow = this.detailEl.createDiv({ cls: 'archivo-source-row' });
-    const links = sourceRow.createDiv({ cls: 'archivo-source-links' });
-    links.createSpan({ cls: 'archivo-meta', text: 'Source: ' });
+    // 3. Unified Swiss Grid Source Row (exact same 112px + 24px grid; hover × to skip citing)
+    const sourceRow = this.detailEl.createDiv({
+      cls: `archivo-grid-row archivo-source-row${this.includeCitation ? '' : ' is-skip'}`,
+    });
+    sourceRow.createSpan({ cls: 'archivo-ledger-key', text: 'source' });
+
+    const sourceMain = sourceRow.createDiv({ cls: 'archivo-source-main' });
+    const links = sourceMain.createDiv({ cls: 'archivo-source-links' });
 
     links.createEl('a', {
       text: c.source === 'wikidata' && c.wikidata ? `Wikidata ${c.wikidata}` : c.sourceLabel,
@@ -444,10 +469,10 @@ export class ArchivoModal extends Modal {
       });
     }
 
-    const citeToggle = sourceRow.createEl('button', {
-      cls: `archivo-pill-toggle${this.includeCitation ? ' is-on' : ''}`,
-      text: this.includeCitation ? `Cite in ${this.plugin.settings.citationHeading}` : 'Skip citation',
-      attr: { type: 'button', 'aria-pressed': String(this.includeCitation) },
+    const citeToggle = sourceMain.createEl('button', {
+      cls: `archivo-row-toggle${this.includeCitation ? '' : ' is-visible'}`,
+      text: this.includeCitation ? '\u00d7' : 'Restore',
+      attr: { type: 'button', 'aria-label': this.includeCitation ? 'Skip citation' : 'Include citation' },
     });
     citeToggle.addEventListener('click', () => {
       this.includeCitation = !this.includeCitation;
@@ -457,10 +482,11 @@ export class ArchivoModal extends Modal {
   }
 
   private renderLedgerRow(parent: HTMLElement, ch: Change): void {
-    const row = parent.createDiv({ cls: `archivo-ledger-row is-${ch.action}` });
+    const row = parent.createDiv({ cls: `archivo-grid-row archivo-ledger-row is-${ch.action}` });
     row.createSpan({ cls: 'archivo-ledger-key', text: ch.property });
 
-    const val = row.createSpan({ cls: 'archivo-ledger-val' });
+    const right = row.createDiv({ cls: 'archivo-ledger-right' });
+    const val = right.createSpan({ cls: 'archivo-ledger-val' });
     if (ch.action === 'keep' || ch.action === 'replace') {
       val.createSpan({ cls: 'archivo-old', text: formatFactValue(ch.current) });
       val.createSpan({ cls: 'archivo-arrow', text: ' → ' });
@@ -470,7 +496,7 @@ export class ArchivoModal extends Modal {
     }
 
     if (ch.action === 'add' || ch.action === 'skip') {
-      const btn = row.createEl('button', {
+      const btn = right.createEl('button', {
         cls: `archivo-row-toggle${ch.action === 'skip' ? ' is-visible' : ''}`,
         text: ch.action === 'skip' ? 'Restore' : '\u00d7',
         attr: {
@@ -485,8 +511,8 @@ export class ArchivoModal extends Modal {
         this.renderFooter();
       });
     } else {
-      const btn = row.createEl('button', {
-        cls: `archivo-pill-toggle${ch.action === 'replace' ? ' is-overwrite' : ''}`,
+      const btn = right.createEl('button', {
+        cls: `archivo-replace-btn${ch.action === 'replace' ? ' is-overwrite' : ''}`,
         text: ch.action === 'replace' ? 'Replacing' : 'Replace',
         attr: { type: 'button', 'aria-pressed': String(ch.action === 'replace') },
       });

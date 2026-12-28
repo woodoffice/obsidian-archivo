@@ -1395,6 +1395,7 @@ var ArchivoModal = class extends import_obsidian3.Modal {
   busyAuto = false;
   onOpen() {
     this.modalEl.addClass("archivo-modal");
+    this.modalEl.querySelector(".modal-close-button")?.remove();
     const { contentEl } = this;
     contentEl.empty();
     this.batchStripEl = contentEl.createDiv({ cls: "archivo-batch-strip" });
@@ -1613,8 +1614,7 @@ var ArchivoModal = class extends import_obsidian3.Modal {
       top.createSpan({ cls: "archivo-row-title", text: c.title });
       const yr = yearText(c);
       if (yr) top.createSpan({ cls: "archivo-row-year", text: yr });
-      const subText = c.description || c.sourceLabel;
-      row.createDiv({ cls: "archivo-row-sub", text: subText });
+      row.createDiv({ cls: "archivo-row-sub", text: c.description || c.sourceLabel });
       row.addEventListener("click", () => this.selectIndex(idx));
     });
     if (this.failedSources.length > 0) {
@@ -1636,22 +1636,28 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     }
     const bio = this.activeBio(c);
     if (bio || c.thumbnail || c.description) {
-      const hero = this.detailEl.createDiv({ cls: "archivo-hero" });
+      const hero = this.detailEl.createDiv({ cls: "archivo-grid-row archivo-hero" });
+      const leftSlot = hero.createDiv({ cls: "archivo-left-slot" });
       if (c.thumbnail) {
-        const thumb = hero.createEl("img", {
+        const thumb = leftSlot.createEl("img", {
           cls: "archivo-thumb",
           attr: { src: c.thumbnail, alt: c.title, loading: "lazy", decoding: "async" }
         });
-        thumb.addEventListener("error", () => thumb.remove());
+        thumb.addEventListener("error", () => {
+          thumb.remove();
+          leftSlot.createSpan({ cls: "archivo-ledger-key", text: this.plugin.settings.bioHeading.toLowerCase() });
+        });
+      } else {
+        leftSlot.createSpan({ cls: "archivo-ledger-key", text: this.plugin.settings.bioHeading.toLowerCase() });
       }
       const bioCol = hero.createDiv({ cls: "archivo-bio" });
       if (bio) {
         const bar = bioCol.createDiv({ cls: "archivo-bio-bar" });
         if (c.bios.length > 1) {
-          const seg = bar.createDiv({ cls: "archivo-seg", attr: { role: "tablist" } });
+          const tabs = bar.createDiv({ cls: "archivo-tabs", attr: { role: "tablist" } });
           c.bios.forEach((b, i) => {
-            const tab = seg.createEl("button", {
-              cls: `archivo-seg-btn${i === this.bioIndex ? " is-active" : ""}`,
+            const tab = tabs.createEl("button", {
+              cls: `archivo-tab${i === this.bioIndex ? " is-active" : ""}`,
               text: b.label,
               attr: { type: "button", role: "tab", "aria-selected": String(i === this.bioIndex) }
             });
@@ -1663,16 +1669,29 @@ var ArchivoModal = class extends import_obsidian3.Modal {
         } else {
           bar.createSpan({ cls: "archivo-meta", text: bio.label });
         }
-        const bioToggle = bar.createEl("button", {
-          cls: `archivo-pill-toggle${this.noteHasBio && this.includeBio ? " is-overwrite" : this.includeBio ? " is-on" : ""}`,
-          text: this.noteHasBio ? this.includeBio ? `Replacing ${this.plugin.settings.bioHeading}` : `Keep ${this.plugin.settings.bioHeading}` : this.includeBio ? `Add to ${this.plugin.settings.bioHeading}` : "Skip bio",
-          attr: { type: "button", "aria-pressed": String(this.includeBio) }
-        });
-        bioToggle.addEventListener("click", () => {
-          this.includeBio = !this.includeBio;
-          this.renderDetail();
-          this.renderFooter();
-        });
+        if (this.noteHasBio) {
+          const repBtn = bar.createEl("button", {
+            cls: `archivo-replace-btn${this.includeBio ? " is-overwrite" : ""}`,
+            text: this.includeBio ? `Replacing ${this.plugin.settings.bioHeading}` : `Replace existing ${this.plugin.settings.bioHeading}`,
+            attr: { type: "button", "aria-pressed": String(this.includeBio) }
+          });
+          repBtn.addEventListener("click", () => {
+            this.includeBio = !this.includeBio;
+            this.renderDetail();
+            this.renderFooter();
+          });
+        } else {
+          const skipBioBtn = bar.createEl("button", {
+            cls: `archivo-row-toggle${this.includeBio ? "" : " is-visible"}`,
+            text: this.includeBio ? "\xD7" : "Restore",
+            attr: { type: "button", "aria-label": this.includeBio ? "Skip bio" : "Include bio" }
+          });
+          skipBioBtn.addEventListener("click", () => {
+            this.includeBio = !this.includeBio;
+            this.renderDetail();
+            this.renderFooter();
+          });
+        }
         bioCol.createDiv({
           cls: `archivo-bio-text${this.includeBio ? "" : " is-dim"}`,
           text: bio.text
@@ -1690,9 +1709,12 @@ var ArchivoModal = class extends import_obsidian3.Modal {
         this.renderLedgerRow(ledger, ch);
       }
     }
-    const sourceRow = this.detailEl.createDiv({ cls: "archivo-source-row" });
-    const links = sourceRow.createDiv({ cls: "archivo-source-links" });
-    links.createSpan({ cls: "archivo-meta", text: "Source: " });
+    const sourceRow = this.detailEl.createDiv({
+      cls: `archivo-grid-row archivo-source-row${this.includeCitation ? "" : " is-skip"}`
+    });
+    sourceRow.createSpan({ cls: "archivo-ledger-key", text: "source" });
+    const sourceMain = sourceRow.createDiv({ cls: "archivo-source-main" });
+    const links = sourceMain.createDiv({ cls: "archivo-source-links" });
     links.createEl("a", {
       text: c.source === "wikidata" && c.wikidata ? `Wikidata ${c.wikidata}` : c.sourceLabel,
       href: c.sourceUrl,
@@ -1714,10 +1736,10 @@ var ArchivoModal = class extends import_obsidian3.Modal {
         attr: { target: "_blank", rel: "noopener" }
       });
     }
-    const citeToggle = sourceRow.createEl("button", {
-      cls: `archivo-pill-toggle${this.includeCitation ? " is-on" : ""}`,
-      text: this.includeCitation ? `Cite in ${this.plugin.settings.citationHeading}` : "Skip citation",
-      attr: { type: "button", "aria-pressed": String(this.includeCitation) }
+    const citeToggle = sourceMain.createEl("button", {
+      cls: `archivo-row-toggle${this.includeCitation ? "" : " is-visible"}`,
+      text: this.includeCitation ? "\xD7" : "Restore",
+      attr: { type: "button", "aria-label": this.includeCitation ? "Skip citation" : "Include citation" }
     });
     citeToggle.addEventListener("click", () => {
       this.includeCitation = !this.includeCitation;
@@ -1726,9 +1748,10 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     });
   }
   renderLedgerRow(parent, ch) {
-    const row = parent.createDiv({ cls: `archivo-ledger-row is-${ch.action}` });
+    const row = parent.createDiv({ cls: `archivo-grid-row archivo-ledger-row is-${ch.action}` });
     row.createSpan({ cls: "archivo-ledger-key", text: ch.property });
-    const val = row.createSpan({ cls: "archivo-ledger-val" });
+    const right = row.createDiv({ cls: "archivo-ledger-right" });
+    const val = right.createSpan({ cls: "archivo-ledger-val" });
     if (ch.action === "keep" || ch.action === "replace") {
       val.createSpan({ cls: "archivo-old", text: formatFactValue(ch.current) });
       val.createSpan({ cls: "archivo-arrow", text: " \u2192 " });
@@ -1737,7 +1760,7 @@ var ArchivoModal = class extends import_obsidian3.Modal {
       val.textContent = formatFactValue(ch.proposed);
     }
     if (ch.action === "add" || ch.action === "skip") {
-      const btn = row.createEl("button", {
+      const btn = right.createEl("button", {
         cls: `archivo-row-toggle${ch.action === "skip" ? " is-visible" : ""}`,
         text: ch.action === "skip" ? "Restore" : "\xD7",
         attr: {
@@ -1752,8 +1775,8 @@ var ArchivoModal = class extends import_obsidian3.Modal {
         this.renderFooter();
       });
     } else {
-      const btn = row.createEl("button", {
-        cls: `archivo-pill-toggle${ch.action === "replace" ? " is-overwrite" : ""}`,
+      const btn = right.createEl("button", {
+        cls: `archivo-replace-btn${ch.action === "replace" ? " is-overwrite" : ""}`,
         text: ch.action === "replace" ? "Replacing" : "Replace",
         attr: { type: "button", "aria-pressed": String(ch.action === "replace") }
       });
@@ -1830,6 +1853,11 @@ var ArchivoPlugin = class extends import_obsidian4.Plugin {
       checkCallback: (checking) => this.withNote(checking, (file) => void this.quickFill(file))
     });
     this.addCommand({
+      id: "add-bio",
+      name: "Add bio for this note",
+      checkCallback: (checking) => this.withNote(checking, (file) => void this.addBioOnly(file))
+    });
+    this.addCommand({
       id: "batch-folder",
       name: "Review incomplete notes in this folder",
       checkCallback: (checking) => this.withNote(checking, (file) => void this.openBatchFolder(file))
@@ -1889,6 +1917,39 @@ var ArchivoPlugin = class extends import_obsidian4.Plugin {
   plan(file, candidate, replace = /* @__PURE__ */ new Set(), skip = /* @__PURE__ */ new Set()) {
     const values = proposedValues(candidate, { linkMakers: this.settings.linkMakers });
     return planChanges(this.frontmatter(file), this.settings.mapping, values, replace, skip);
+  }
+  async addBioOnly(file) {
+    const content = await this.app.vault.cachedRead(file);
+    if (hasAuthoredBio(content, this.settings.bioHeading)) {
+      new import_obsidian4.Notice(`This note already has text under ${this.settings.bioHeading}. Use find facts and bio to replace it.`);
+      return;
+    }
+    const loading = new import_obsidian4.Notice("Looking up bio\u2026", 0);
+    try {
+      const subject = this.subject(file);
+      const { candidates } = await findAll(fetchJson, subject.title, subject, {
+        lang: this.settings.language,
+        sources: this.settings.sources,
+        isCustomQuery: false
+      });
+      loading.hide();
+      const best = candidates.find((c) => c.bios.length > 0);
+      if (!best || !best.bios[0]) {
+        new import_obsidian4.Notice("Archivo found no bio for this note.");
+        return;
+      }
+      await this.commit(file, best, {
+        replace: /* @__PURE__ */ new Set(),
+        skip: /* @__PURE__ */ new Set(["wikidata", "born", "died", "year", "dateLabel", "nationality", "coordinates", "makers", "publisher", "heldIn", "isbn", "doi", "url"]),
+        bioText: best.bios[0].text,
+        replaceBio: false,
+        appendCitation: this.settings.appendCitation
+      });
+    } catch (err) {
+      loading.hide();
+      console.error("Archivo", err);
+      new import_obsidian4.Notice("Archivo could not reach its sources. Check your connection and try again.");
+    }
   }
   async quickFill(file) {
     const subject = this.subject(file);
