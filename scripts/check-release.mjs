@@ -45,7 +45,10 @@ const syntax = spawnSync(process.execPath, ['--check', fileURLToPath(path('main.
 assert.equal(syntax.status, 0, syntax.stderr);
 
 assert.match(await read('LICENSE'), /MIT License/);
-assert.match(await read('README.md'), /^# Archivo\n/);
+const readme = await read('README.md');
+assert.match(readme, /^# Archivo\n/);
+assert.match(readme, /\(images\/archivo\.jpg\)/);
+assert.deepEqual((await readFile(path('images/archivo.jpg'))).subarray(0, 3), Buffer.from([0xff, 0xd8, 0xff]));
 
 for (const name of ['main.js', 'manifest.json', 'styles.css']) {
   const bytes = await readFile(path(name));

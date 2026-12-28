@@ -1,6 +1,8 @@
 # Archivo
 
-*Who made it, and when?*
+*The details worth keeping.*
+
+![Archivo — The details worth keeping. Anni Albers (1899–1994), portrait and archival note.](images/archivo.jpg)
 
 Archivo looks up people, places, artworks, books and articles. Choose which details to add to your note and copy a citation for later.
 
