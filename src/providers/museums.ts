@@ -18,7 +18,7 @@ function stripTags(html: string): string {
 }
 
 async function searchArtInstitute(fetcher: Fetcher, query: string): Promise<FactCandidate[]> {
-  const fields = 'id,title,artist_title,date_start,date_display,medium_display,short_description,description';
+  const fields = 'id,title,artist_title,date_start,date_display,medium_display,short_description,description,image_id';
   const url = `https://api.artic.edu/api/v1/artworks/search?q=${encodeURIComponent(query)}&fields=${fields}&limit=3`;
   const data = asRec(await fetcher(url));
   const items = Array.isArray(data.data) ? data.data : [];
@@ -43,6 +43,8 @@ async function searchArtInstitute(fetcher: Fetcher, query: string): Promise<Fact
         : '';
     const noteText = stripTags(rawDesc);
     const pageUrl = `https://www.artic.edu/artworks/${String(id)}`;
+    const imageId = typeof rec.image_id === 'string' && rec.image_id.trim() ? rec.image_id.trim() : '';
+    const thumbnail = imageId ? `https://www.artic.edu/iiif/2/${encodeURIComponent(imageId)}/full/200,/0/default.jpg` : undefined;
 
     const bios: BioSnippet[] = noteText
       ? [{
@@ -63,6 +65,7 @@ async function searchArtInstitute(fetcher: Fetcher, query: string): Promise<Fact
       kind: 'work',
       title,
       description: descParts.join(' · '),
+      thumbnail,
       bios,
       year,
       dateLabel,
@@ -105,6 +108,8 @@ async function searchMet(fetcher: Fetcher, query: string): Promise<FactCandidate
     const pageUrl = typeof rec.objectURL === 'string' && rec.objectURL.trim()
       ? rec.objectURL.trim()
       : `https://www.metmuseum.org/art/collection/search/${objId}`;
+    const thumbRaw = typeof rec.primaryImageSmall === 'string' ? rec.primaryImageSmall.trim() : '';
+    const thumbnail = /^https:\/\//i.test(thumbRaw) ? thumbRaw : undefined;
 
     const summary = [
       artist ? `${artist}.` : '',
@@ -130,6 +135,7 @@ async function searchMet(fetcher: Fetcher, query: string): Promise<FactCandidate
       kind: 'work',
       title,
       description: [medium, 'The Metropolitan Museum of Art'].filter(Boolean).join(' · '),
+      thumbnail,
       bios,
       year,
       dateLabel,

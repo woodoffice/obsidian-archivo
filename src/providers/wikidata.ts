@@ -164,18 +164,28 @@ async function fetchLabels(fetcher: Fetcher, qids: string[], lang: string): Prom
   return map;
 }
 
-async function fetchWikipediaSummary(fetcher: Fetcher, lang: string, title: string, url: string): Promise<BioSnippet | null> {
+async function fetchWikipediaSummary(
+  fetcher: Fetcher,
+  lang: string,
+  title: string,
+  url: string,
+): Promise<{ bio: BioSnippet; thumbnail?: string } | null> {
   try {
     const apiUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`;
     const data = asRec(await fetcher(apiUrl));
     const extract = typeof data.extract === 'string' ? data.extract.trim() : '';
     if (!extract || data.type === 'disambiguation') return null;
+    const thumbSrc = asRec(data.thumbnail).source;
+    const thumbnail = typeof thumbSrc === 'string' && /^https:\/\//i.test(thumbSrc) ? thumbSrc : undefined;
     return {
-      id: 'wikipedia',
-      label: 'Wikipedia',
-      licence: 'CC BY-SA 4.0',
-      text: extract,
-      url,
+      thumbnail,
+      bio: {
+        id: 'wikipedia',
+        label: 'Wikipedia',
+        licence: 'CC BY-SA 4.0',
+        text: extract,
+        url,
+      },
     };
   } catch {
     return null;
@@ -209,7 +219,8 @@ export async function searchWikidata(
   }
 
   const trimmed = query.trim();
-  if (trimmed) {
+  const hasDirectId = !isCustomQuery && Boolean(subject.wikidata || subject.wikipediaTitle);
+  if (trimmed && !hasDirectId) {
     if (/^Q\d+$/i.test(trimmed)) {
       qidEvidence.set(trimmed.toUpperCase(), 'exact-id');
     } else {
@@ -288,12 +299,13 @@ export async function searchWikidata(
       const wikidataUrl = `https://www.wikidata.org/wiki/${id}`;
 
       const bios: BioSnippet[] = [];
+      let thumbnail: string | undefined;
       let sourceLabel = 'Wikidata';
       let secondaryUrl = wp?.url;
       let secondaryLabel = wp ? 'Wikipedia' : undefined;
 
       if (idx < 3) {
-        const [gettyRes, wpBio] = await Promise.all([
+        const [gettyRes, wpRes] = await Promise.all([
           includeGetty && ulanId
             ? fetchGettyBio(fetcher, 'ulan', ulanId)
             : includeGetty && tgnId
@@ -302,13 +314,21 @@ export async function searchWikidata(
           wp ? fetchWikipediaSummary(fetcher, wp.lang, wp.title, wp.url) : Promise.resolve(null),
         ]);
 
+        if (wpRes?.thumbnail) thumbnail = wpRes.thumbnail;
         if (gettyRes) {
-          bios.push(gettyRes.bio);
           sourceLabel = `${gettyRes.bio.label} · Wikidata`;
           secondaryUrl = gettyRes.url;
           secondaryLabel = gettyRes.label;
         }
-        if (wpBio) bios.push(wpBio);
+        // Lead with whichever bio is substantive; keep Getty first when it is a full note (> 90 chars).
+        if (gettyRes && wpRes) {
+          if (gettyRes.bio.text.length >= 90) bios.push(gettyRes.bio, wpRes.bio);
+          else bios.push(wpRes.bio, gettyRes.bio);
+        } else if (gettyRes) {
+          bios.push(gettyRes.bio);
+        } else if (wpRes) {
+          bios.push(wpRes.bio);
+        }
       }
 
       const candidate: FactCandidate = {
@@ -319,6 +339,7 @@ export async function searchWikidata(
         kind,
         title,
         description,
+        thumbnail,
         bios,
         wikidata: id,
         born: kind === 'person' ? born : undefined,

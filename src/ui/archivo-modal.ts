@@ -39,7 +39,6 @@ export class ArchivoModal extends Modal {
   private bodyEl!: HTMLElement;
   private listEl!: HTMLElement;
   private detailEl!: HTMLElement;
-  private summaryEl!: HTMLElement;
   private skipBtn!: HTMLButtonElement;
   private copyBtn!: HTMLButtonElement;
   private applyBtn!: HTMLButtonElement;
@@ -75,19 +74,20 @@ export class ArchivoModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
 
-    // Seamless batch strip (hidden in single-note mode)
+    // Seamless batch strip (only visible in folder review mode)
     this.batchStripEl = contentEl.createDiv({ cls: 'archivo-batch-strip' });
     const batchLeft = this.batchStripEl.createDiv({ cls: 'archivo-batch-left' });
     this.batchProgressEl = batchLeft.createSpan({ cls: 'archivo-batch-progress' });
     this.batchPathEl = batchLeft.createSpan({ cls: 'archivo-batch-path' });
     this.batchAutoBtn = this.batchStripEl.createEl('button', {
-      cls: 'archivo-link-btn',
+      cls: 'archivo-text-action',
       attr: { type: 'button' },
     });
     this.batchAutoBtn.addEventListener('click', () => void this.runBatchAutoFill());
 
-    // Borderless search field (the only larger text)
-    this.queryInput = contentEl.createEl('input', {
+    // Aligned 64px header bar (search input + vertically centered close button)
+    const head = contentEl.createDiv({ cls: 'archivo-head' });
+    this.queryInput = head.createEl('input', {
       cls: 'archivo-query',
       attr: {
         type: 'search',
@@ -95,29 +95,33 @@ export class ArchivoModal extends Modal {
         'aria-label': 'Search reference records',
       },
     });
+    const closeBtn = head.createEl('button', {
+      cls: 'archivo-close',
+      text: '\u00d7',
+      attr: { type: 'button', 'aria-label': 'Close' },
+    });
+    closeBtn.addEventListener('click', () => this.close());
 
-    this.bodyEl = contentEl.createDiv({ cls: 'archivo-body' });
+    this.bodyEl = contentEl.createDiv({ cls: 'archivo-body is-single' });
     this.listEl = this.bodyEl.createDiv({
       cls: 'archivo-list',
       attr: { role: 'listbox', 'aria-label': 'Matching records' },
     });
     this.detailEl = this.bodyEl.createDiv({ cls: 'archivo-detail' });
 
+    // Calm right-aligned footer (no 4-corner visual noise)
     const foot = contentEl.createDiv({ cls: 'archivo-foot' });
-    this.summaryEl = foot.createSpan({ cls: 'archivo-summary' });
-    const actions = foot.createDiv({ cls: 'archivo-actions' });
-
-    this.skipBtn = actions.createEl('button', {
-      cls: 'archivo-text-btn',
+    this.skipBtn = foot.createEl('button', {
+      cls: 'archivo-text-action',
       text: 'Skip',
       attr: { type: 'button' },
     });
-    this.copyBtn = actions.createEl('button', {
-      cls: 'archivo-text-btn',
+    this.copyBtn = foot.createEl('button', {
+      cls: 'archivo-text-action',
       text: 'Copy citation',
       attr: { type: 'button' },
     });
-    this.applyBtn = actions.createEl('button', {
+    this.applyBtn = foot.createEl('button', {
       cls: 'archivo-primary-btn mod-cta',
       text: 'Add to note',
       attr: { type: 'button' },
@@ -237,7 +241,6 @@ export class ArchivoModal extends Modal {
     this.busyAuto = false;
     new Notice(updated > 0 ? `Archivo filled ${updated} exact-match ${updated === 1 ? 'note' : 'notes'}.` : 'No empty fields left on exact-match notes.');
 
-    // Advance past already-handled exact files.
     const nextIdx = this.queue.findIndex((f, i) => i >= this.queueIndex && !targets.includes(f));
     if (nextIdx >= 0) {
       this.queueIndex = nextIdx;
@@ -276,7 +279,7 @@ export class ArchivoModal extends Modal {
       });
       if (gen !== this.searchGen) return;
       this.loading = false;
-      this.candidates = result.candidates;
+      this.candidates = result.candidates.slice(0, 6);
       this.failedSources = result.failed;
       this.selectedIndex = 0;
       this.bioIndex = 0;
@@ -299,7 +302,6 @@ export class ArchivoModal extends Modal {
   }
 
   private renderAll(): void {
-    // Collapse left column when unambiguous (0 or 1 candidate).
     this.bodyEl.toggleClass('is-single', this.candidates.length <= 1);
     this.renderList();
     this.renderDetail();
@@ -322,10 +324,8 @@ export class ArchivoModal extends Modal {
       const yr = yearText(c);
       if (yr) top.createSpan({ cls: 'archivo-row-year', text: yr });
 
-      const sub = row.createDiv({ cls: 'archivo-row-sub' });
-      const exactLabel = c.evidence === 'exact-id' ? ' · Exact ID' : c.evidence === 'wikipedia' ? ' · Wikipedia' : '';
-      sub.textContent = `${c.sourceLabel}${exactLabel}`;
-
+      const subText = c.description || c.sourceLabel;
+      row.createDiv({ cls: 'archivo-row-sub', text: subText });
       row.addEventListener('click', () => this.selectIndex(idx));
     });
 
@@ -349,123 +349,115 @@ export class ArchivoModal extends Modal {
       return;
     }
 
-    // 1. Prose / Bio FIRST (content before metadata)
+    // 1. Identity + Bio block (portrait thumbnail for quick recognition + clean prose)
     const bio = this.activeBio(c);
-    if (bio) {
-      const bioSec = this.detailEl.createDiv({ cls: 'archivo-bio' });
-      const head = bioSec.createDiv({ cls: 'archivo-bio-head' });
+    if (bio || c.thumbnail || c.description) {
+      const hero = this.detailEl.createDiv({ cls: 'archivo-hero' });
 
-      const toggle = head.createEl('label', { cls: 'archivo-bio-toggle' });
-      const cb = toggle.createEl('input', { attr: { type: 'checkbox' } });
-      cb.checked = this.includeBio;
-      cb.addEventListener('change', () => {
-        this.includeBio = cb.checked;
-        this.renderDetail();
-        this.renderFooter();
-      });
-      const bioLabelText = this.noteHasBio
-        ? `Replace existing ${this.plugin.settings.bioHeading} text`
-        : `Add to ${this.plugin.settings.bioHeading}`;
-      toggle.createSpan({
-        cls: this.noteHasBio && this.includeBio ? 'archivo-overwrite' : 'archivo-muted',
-        text: bioLabelText,
-      });
-
-      if (c.bios.length > 1) {
-        const tabs = head.createDiv({ cls: 'archivo-bio-tabs' });
-        c.bios.forEach((b, i) => {
-          const tab = tabs.createEl('button', {
-            cls: `archivo-tab${i === this.bioIndex ? ' is-active' : ''}`,
-            text: b.label,
-            attr: { type: 'button' },
-          });
-          tab.addEventListener('click', () => {
-            this.bioIndex = i;
-            this.renderDetail();
-          });
+      if (c.thumbnail) {
+        const thumb = hero.createEl('img', {
+          cls: 'archivo-thumb',
+          attr: { src: c.thumbnail, alt: c.title, loading: 'lazy', decoding: 'async' },
         });
+        thumb.addEventListener('error', () => thumb.remove());
       }
 
-      bioSec.createDiv({
-        cls: `archivo-bio-text${this.includeBio ? '' : ' is-dim'}`,
-        text: bio.text,
-      });
-      bioSec.createDiv({
-        cls: 'archivo-bio-meta',
-        text: `${bio.label} · ${bio.licence}`,
-      });
-    } else if (c.description) {
-      const lead = this.detailEl.createDiv({ cls: 'archivo-bio' });
-      lead.createDiv({ cls: 'archivo-bio-text', text: c.description });
-      lead.createDiv({ cls: 'archivo-bio-meta', text: c.sourceLabel });
+      const bioCol = hero.createDiv({ cls: 'archivo-bio' });
+
+      if (bio) {
+        const bar = bioCol.createDiv({ cls: 'archivo-bio-bar' });
+
+        if (c.bios.length > 1) {
+          const seg = bar.createDiv({ cls: 'archivo-seg', attr: { role: 'tablist' } });
+          c.bios.forEach((b, i) => {
+            const tab = seg.createEl('button', {
+              cls: `archivo-seg-btn${i === this.bioIndex ? ' is-active' : ''}`,
+              text: b.label,
+              attr: { type: 'button', role: 'tab', 'aria-selected': String(i === this.bioIndex) },
+            });
+            tab.addEventListener('click', () => {
+              this.bioIndex = i;
+              this.renderDetail();
+            });
+          });
+        } else {
+          bar.createSpan({ cls: 'archivo-meta', text: bio.label });
+        }
+
+        const bioToggle = bar.createEl('button', {
+          cls: `archivo-pill-toggle${this.noteHasBio && this.includeBio ? ' is-overwrite' : this.includeBio ? ' is-on' : ''}`,
+          text: this.noteHasBio
+            ? (this.includeBio ? `Replacing ${this.plugin.settings.bioHeading}` : `Keep ${this.plugin.settings.bioHeading}`)
+            : (this.includeBio ? `Add to ${this.plugin.settings.bioHeading}` : 'Skip bio'),
+          attr: { type: 'button', 'aria-pressed': String(this.includeBio) },
+        });
+        bioToggle.addEventListener('click', () => {
+          this.includeBio = !this.includeBio;
+          this.renderDetail();
+          this.renderFooter();
+        });
+
+        bioCol.createDiv({
+          cls: `archivo-bio-text${this.includeBio ? '' : ' is-dim'}`,
+          text: bio.text,
+        });
+        bioCol.createDiv({ cls: 'archivo-meta', text: bio.licence });
+      } else if (c.description) {
+        bioCol.createDiv({ cls: 'archivo-bio-text', text: c.description });
+        bioCol.createDiv({ cls: 'archivo-meta', text: c.sourceLabel });
+      }
     }
 
-    // 2. Hairline Fact Ledger
-    const plan = this.currentPlan();
-    if (plan.length > 0) {
+    // 2. Borderless Swiss Fact Ledger (monospace ONLY here; omit unchanged `same` rows)
+    const actionable = this.currentPlan().filter(ch => ch.action !== 'same');
+    if (actionable.length > 0) {
       const ledger = this.detailEl.createDiv({ cls: 'archivo-ledger' });
-      for (const ch of plan) {
+      for (const ch of actionable) {
         this.renderLedgerRow(ledger, ch);
       }
     }
 
-    // 3. Quiet Source & Citation line
-    const citeSec = this.detailEl.createDiv({ cls: 'archivo-cite' });
-    const citeToggle = citeSec.createEl('label', { cls: 'archivo-cite-toggle' });
-    const citeCb = citeToggle.createEl('input', { attr: { type: 'checkbox' } });
-    citeCb.checked = this.includeCitation;
-    citeCb.addEventListener('change', () => {
-      this.includeCitation = citeCb.checked;
-      this.renderFooter();
-    });
-    citeToggle.createSpan({ cls: 'archivo-cite-text', text: formatCitation(c) });
+    // 3. Clean human-readable Source line (no raw Markdown brackets, no duplicate links)
+    const sourceRow = this.detailEl.createDiv({ cls: 'archivo-source-row' });
+    const links = sourceRow.createDiv({ cls: 'archivo-source-links' });
+    links.createSpan({ cls: 'archivo-meta', text: 'Source: ' });
 
-    const links = citeSec.createDiv({ cls: 'archivo-cite-links' });
     links.createEl('a', {
       text: c.source === 'wikidata' && c.wikidata ? `Wikidata ${c.wikidata}` : c.sourceLabel,
       href: c.sourceUrl,
       attr: { target: '_blank', rel: 'noopener' },
     });
     if (c.secondaryUrl && c.secondaryLabel && c.secondaryUrl !== c.sourceUrl) {
-      links.createSpan({ text: ' · ' });
+      links.createSpan({ cls: 'archivo-meta', text: ' · ' });
       links.createEl('a', {
         text: c.secondaryLabel,
         href: c.secondaryUrl,
         attr: { target: '_blank', rel: 'noopener' },
       });
-    } else if (c.wikipediaUrl && c.wikipediaUrl !== c.sourceUrl) {
-      links.createSpan({ text: ' · ' });
+    }
+    if (c.wikipediaUrl && c.wikipediaUrl !== c.sourceUrl && c.wikipediaUrl !== c.secondaryUrl) {
+      links.createSpan({ cls: 'archivo-meta', text: ' · ' });
       links.createEl('a', {
         text: 'Wikipedia',
         href: c.wikipediaUrl,
         attr: { target: '_blank', rel: 'noopener' },
       });
     }
-  }
 
-  private renderLedgerRow(parent: HTMLElement, ch: Change): void {
-    const row = parent.createEl('label', { cls: `archivo-ledger-row is-${ch.action}` });
-    const cb = row.createEl('input', { attr: { type: 'checkbox' } });
-
-    if (ch.action === 'same') {
-      cb.checked = true;
-      cb.disabled = true;
-    } else {
-      cb.checked = ch.action === 'add' || ch.action === 'replace';
-    }
-
-    cb.addEventListener('change', () => {
-      if (ch.action === 'add' || ch.action === 'skip') {
-        if (cb.checked) this.skipRoles.delete(ch.role);
-        else this.skipRoles.add(ch.role);
-      } else if (ch.action === 'keep' || ch.action === 'replace') {
-        if (cb.checked) this.replaceRoles.add(ch.role);
-        else this.replaceRoles.delete(ch.role);
-      }
+    const citeToggle = sourceRow.createEl('button', {
+      cls: `archivo-pill-toggle${this.includeCitation ? ' is-on' : ''}`,
+      text: this.includeCitation ? `Cite in ${this.plugin.settings.citationHeading}` : 'Skip citation',
+      attr: { type: 'button', 'aria-pressed': String(this.includeCitation) },
+    });
+    citeToggle.addEventListener('click', () => {
+      this.includeCitation = !this.includeCitation;
       this.renderDetail();
       this.renderFooter();
     });
+  }
 
+  private renderLedgerRow(parent: HTMLElement, ch: Change): void {
+    const row = parent.createDiv({ cls: `archivo-ledger-row is-${ch.action}` });
     row.createSpan({ cls: 'archivo-ledger-key', text: ch.property });
 
     const val = row.createSpan({ cls: 'archivo-ledger-val' });
@@ -477,44 +469,52 @@ export class ArchivoModal extends Modal {
       val.textContent = formatFactValue(ch.proposed);
     }
 
-    const stateLabel = ch.action === 'add' ? '' : ch.action;
-    row.createSpan({
-      cls: `archivo-ledger-state${ch.action === 'replace' ? ' archivo-overwrite' : ''}`,
-      text: stateLabel,
-    });
+    if (ch.action === 'add' || ch.action === 'skip') {
+      const btn = row.createEl('button', {
+        cls: `archivo-row-toggle${ch.action === 'skip' ? ' is-visible' : ''}`,
+        text: ch.action === 'skip' ? 'Restore' : '\u00d7',
+        attr: {
+          type: 'button',
+          'aria-label': ch.action === 'skip' ? `Include ${ch.property}` : `Skip ${ch.property}`,
+        },
+      });
+      btn.addEventListener('click', () => {
+        if (ch.action === 'add') this.skipRoles.add(ch.role);
+        else this.skipRoles.delete(ch.role);
+        this.renderDetail();
+        this.renderFooter();
+      });
+    } else {
+      const btn = row.createEl('button', {
+        cls: `archivo-pill-toggle${ch.action === 'replace' ? ' is-overwrite' : ''}`,
+        text: ch.action === 'replace' ? 'Replacing' : 'Replace',
+        attr: { type: 'button', 'aria-pressed': String(ch.action === 'replace') },
+      });
+      btn.addEventListener('click', () => {
+        if (ch.action === 'replace') this.replaceRoles.delete(ch.role);
+        else this.replaceRoles.add(ch.role);
+        this.renderDetail();
+        this.renderFooter();
+      });
+    }
   }
 
   private renderFooter(): void {
     const c = this.selected();
-    if (this.loading) {
-      this.summaryEl.textContent = 'Searching…';
-      this.copyBtn.disabled = true;
-      this.applyBtn.disabled = true;
-      return;
-    }
-
-    if (!c) {
-      this.summaryEl.textContent = '';
+    if (this.loading || !c) {
       this.copyBtn.disabled = true;
       this.applyBtn.disabled = true;
       return;
     }
 
     const plan = this.currentPlan();
-    const adds = plan.filter(ch => ch.action === 'add').length;
-    const replaces = plan.filter(ch => ch.action === 'replace').length;
+    const writes = plan.filter(ch => ch.action === 'add' || ch.action === 'replace').length;
     const bio = this.includeBio ? this.activeBio(c) : undefined;
+    const hasWork = writes > 0 || Boolean(bio) || this.includeCitation;
 
-    const parts: string[] = [];
-    if (adds > 0) parts.push(`${adds} ${adds === 1 ? 'fact' : 'facts'}`);
-    if (replaces > 0) parts.push(`${replaces} replaced`);
-    if (bio) parts.push('bio');
-    if (this.includeCitation) parts.push('citation');
-
-    this.summaryEl.textContent = parts.length > 0 ? parts.join(' · ') : 'Nothing to change';
     this.copyBtn.disabled = false;
     this.applyBtn.textContent = this.inBatchMode() ? 'Add and next' : 'Add to note';
-    this.applyBtn.disabled = parts.length === 0;
+    this.applyBtn.disabled = !hasWork;
   }
 
   private async copyCitation(): Promise<void> {

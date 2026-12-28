@@ -24,7 +24,9 @@ export async function searchOpenLibrary(
 ): Promise<FactCandidate[]> {
   const trimmed = query.trim();
   if (/^Q\d+$/i.test(trimmed)) return [];
-  if (!isCustomQuery && subject.kind === 'place' && !subject.isbn) return [];
+  if (!isCustomQuery && (subject.kind === 'person' || subject.kind === 'place' || subject.wikidata) && !subject.isbn) {
+    return [];
+  }
 
   const queryIsbn = parseIsbn(trimmed);
   const directIsbn = queryIsbn || (!isCustomQuery ? subject.isbn : '');

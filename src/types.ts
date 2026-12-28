@@ -34,6 +34,7 @@ export interface FactCandidate {
   kind: EntityKind;
   title: string;
   description: string;
+  thumbnail?: string;
   bios: BioSnippet[];
   wikidata?: string;
   born?: number;

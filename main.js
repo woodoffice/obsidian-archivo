@@ -203,7 +203,7 @@ function stripTags(html) {
   return html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/\s+/g, " ").trim();
 }
 async function searchArtInstitute(fetcher, query) {
-  const fields = "id,title,artist_title,date_start,date_display,medium_display,short_description,description";
+  const fields = "id,title,artist_title,date_start,date_display,medium_display,short_description,description,image_id";
   const url = `https://api.artic.edu/api/v1/artworks/search?q=${encodeURIComponent(query)}&fields=${fields}&limit=3`;
   const data = asRec2(await fetcher(url));
   const items = Array.isArray(data.data) ? data.data : [];
@@ -220,6 +220,8 @@ async function searchArtInstitute(fetcher, query) {
     const rawDesc = typeof rec.short_description === "string" && rec.short_description.trim() ? rec.short_description : typeof rec.description === "string" ? rec.description : "";
     const noteText = stripTags(rawDesc);
     const pageUrl = `https://www.artic.edu/artworks/${String(id)}`;
+    const imageId = typeof rec.image_id === "string" && rec.image_id.trim() ? rec.image_id.trim() : "";
+    const thumbnail = imageId ? `https://www.artic.edu/iiif/2/${encodeURIComponent(imageId)}/full/200,/0/default.jpg` : void 0;
     const bios = noteText ? [{
       id: "artic",
       label: "Art Institute of Chicago",
@@ -236,6 +238,7 @@ async function searchArtInstitute(fetcher, query) {
       kind: "work",
       title,
       description: descParts.join(" \xB7 "),
+      thumbnail,
       bios,
       year,
       dateLabel,
@@ -268,6 +271,8 @@ async function searchMet(fetcher, query) {
     const medium = typeof rec.medium === "string" ? rec.medium.trim() : "";
     const dept = typeof rec.department === "string" ? rec.department.trim() : "";
     const pageUrl = typeof rec.objectURL === "string" && rec.objectURL.trim() ? rec.objectURL.trim() : `https://www.metmuseum.org/art/collection/search/${objId}`;
+    const thumbRaw = typeof rec.primaryImageSmall === "string" ? rec.primaryImageSmall.trim() : "";
+    const thumbnail = /^https:\/\//i.test(thumbRaw) ? thumbRaw : void 0;
     const summary = [
       artist ? `${artist}.` : "",
       medium ? `${medium}.` : "",
@@ -288,6 +293,7 @@ async function searchMet(fetcher, query) {
       kind: "work",
       title,
       description: [medium, "The Metropolitan Museum of Art"].filter(Boolean).join(" \xB7 "),
+      thumbnail,
       bios,
       year,
       dateLabel,
@@ -329,7 +335,9 @@ function pickBestIsbn(list) {
 async function searchOpenLibrary(fetcher, query, subject, isCustomQuery) {
   const trimmed = query.trim();
   if (/^Q\d+$/i.test(trimmed)) return [];
-  if (!isCustomQuery && subject.kind === "place" && !subject.isbn) return [];
+  if (!isCustomQuery && (subject.kind === "person" || subject.kind === "place" || subject.wikidata) && !subject.isbn) {
+    return [];
+  }
   const queryIsbn = parseIsbn(trimmed);
   const directIsbn = queryIsbn || (!isCustomQuery ? subject.isbn : "");
   let url;
@@ -641,12 +649,17 @@ async function fetchWikipediaSummary(fetcher, lang, title, url) {
     const data = asRec5(await fetcher(apiUrl));
     const extract = typeof data.extract === "string" ? data.extract.trim() : "";
     if (!extract || data.type === "disambiguation") return null;
+    const thumbSrc = asRec5(data.thumbnail).source;
+    const thumbnail = typeof thumbSrc === "string" && /^https:\/\//i.test(thumbSrc) ? thumbSrc : void 0;
     return {
-      id: "wikipedia",
-      label: "Wikipedia",
-      licence: "CC BY-SA 4.0",
-      text: extract,
-      url
+      thumbnail,
+      bio: {
+        id: "wikipedia",
+        label: "Wikipedia",
+        licence: "CC BY-SA 4.0",
+        text: extract,
+        url
+      }
     };
   } catch {
     return null;
@@ -669,7 +682,8 @@ async function searchWikidata(fetcher, query, subject, lang, isCustomQuery, incl
     }
   }
   const trimmed = query.trim();
-  if (trimmed) {
+  const hasDirectId = !isCustomQuery && Boolean(subject.wikidata || subject.wikipediaTitle);
+  if (trimmed && !hasDirectId) {
     if (/^Q\d+$/i.test(trimmed)) {
       qidEvidence.set(trimmed.toUpperCase(), "exact-id");
     } else {
@@ -730,21 +744,29 @@ async function searchWikidata(fetcher, query, subject, lang, isCustomQuery, incl
       const wp = wikipediaSitelink(asRec5(entity.sitelinks), lang);
       const wikidataUrl = `https://www.wikidata.org/wiki/${id}`;
       const bios = [];
+      let thumbnail;
       let sourceLabel = "Wikidata";
       let secondaryUrl = wp?.url;
       let secondaryLabel = wp ? "Wikipedia" : void 0;
       if (idx < 3) {
-        const [gettyRes, wpBio] = await Promise.all([
+        const [gettyRes, wpRes] = await Promise.all([
           includeGetty && ulanId ? fetchGettyBio(fetcher, "ulan", ulanId) : includeGetty && tgnId ? fetchGettyBio(fetcher, "tgn", tgnId) : Promise.resolve(null),
           wp ? fetchWikipediaSummary(fetcher, wp.lang, wp.title, wp.url) : Promise.resolve(null)
         ]);
+        if (wpRes?.thumbnail) thumbnail = wpRes.thumbnail;
         if (gettyRes) {
-          bios.push(gettyRes.bio);
           sourceLabel = `${gettyRes.bio.label} \xB7 Wikidata`;
           secondaryUrl = gettyRes.url;
           secondaryLabel = gettyRes.label;
         }
-        if (wpBio) bios.push(wpBio);
+        if (gettyRes && wpRes) {
+          if (gettyRes.bio.text.length >= 90) bios.push(gettyRes.bio, wpRes.bio);
+          else bios.push(wpRes.bio, gettyRes.bio);
+        } else if (gettyRes) {
+          bios.push(gettyRes.bio);
+        } else if (wpRes) {
+          bios.push(wpRes.bio);
+        }
       }
       const candidate = {
         id: `wikidata:${id}`,
@@ -754,6 +776,7 @@ async function searchWikidata(fetcher, query, subject, lang, isCustomQuery, incl
         kind,
         title,
         description,
+        thumbnail,
         bios,
         wikidata: id,
         born: kind === "person" ? born : void 0,
@@ -1355,7 +1378,6 @@ var ArchivoModal = class extends import_obsidian3.Modal {
   bodyEl;
   listEl;
   detailEl;
-  summaryEl;
   skipBtn;
   copyBtn;
   applyBtn;
@@ -1380,11 +1402,12 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     this.batchProgressEl = batchLeft.createSpan({ cls: "archivo-batch-progress" });
     this.batchPathEl = batchLeft.createSpan({ cls: "archivo-batch-path" });
     this.batchAutoBtn = this.batchStripEl.createEl("button", {
-      cls: "archivo-link-btn",
+      cls: "archivo-text-action",
       attr: { type: "button" }
     });
     this.batchAutoBtn.addEventListener("click", () => void this.runBatchAutoFill());
-    this.queryInput = contentEl.createEl("input", {
+    const head = contentEl.createDiv({ cls: "archivo-head" });
+    this.queryInput = head.createEl("input", {
       cls: "archivo-query",
       attr: {
         type: "search",
@@ -1392,26 +1415,30 @@ var ArchivoModal = class extends import_obsidian3.Modal {
         "aria-label": "Search reference records"
       }
     });
-    this.bodyEl = contentEl.createDiv({ cls: "archivo-body" });
+    const closeBtn = head.createEl("button", {
+      cls: "archivo-close",
+      text: "\xD7",
+      attr: { type: "button", "aria-label": "Close" }
+    });
+    closeBtn.addEventListener("click", () => this.close());
+    this.bodyEl = contentEl.createDiv({ cls: "archivo-body is-single" });
     this.listEl = this.bodyEl.createDiv({
       cls: "archivo-list",
       attr: { role: "listbox", "aria-label": "Matching records" }
     });
     this.detailEl = this.bodyEl.createDiv({ cls: "archivo-detail" });
     const foot = contentEl.createDiv({ cls: "archivo-foot" });
-    this.summaryEl = foot.createSpan({ cls: "archivo-summary" });
-    const actions = foot.createDiv({ cls: "archivo-actions" });
-    this.skipBtn = actions.createEl("button", {
-      cls: "archivo-text-btn",
+    this.skipBtn = foot.createEl("button", {
+      cls: "archivo-text-action",
       text: "Skip",
       attr: { type: "button" }
     });
-    this.copyBtn = actions.createEl("button", {
-      cls: "archivo-text-btn",
+    this.copyBtn = foot.createEl("button", {
+      cls: "archivo-text-action",
       text: "Copy citation",
       attr: { type: "button" }
     });
-    this.applyBtn = actions.createEl("button", {
+    this.applyBtn = foot.createEl("button", {
       cls: "archivo-primary-btn mod-cta",
       text: "Add to note",
       attr: { type: "button" }
@@ -1546,7 +1573,7 @@ var ArchivoModal = class extends import_obsidian3.Modal {
       });
       if (gen !== this.searchGen) return;
       this.loading = false;
-      this.candidates = result.candidates;
+      this.candidates = result.candidates.slice(0, 6);
       this.failedSources = result.failed;
       this.selectedIndex = 0;
       this.bioIndex = 0;
@@ -1586,9 +1613,8 @@ var ArchivoModal = class extends import_obsidian3.Modal {
       top.createSpan({ cls: "archivo-row-title", text: c.title });
       const yr = yearText(c);
       if (yr) top.createSpan({ cls: "archivo-row-year", text: yr });
-      const sub = row.createDiv({ cls: "archivo-row-sub" });
-      const exactLabel = c.evidence === "exact-id" ? " \xB7 Exact ID" : c.evidence === "wikipedia" ? " \xB7 Wikipedia" : "";
-      sub.textContent = `${c.sourceLabel}${exactLabel}`;
+      const subText = c.description || c.sourceLabel;
+      row.createDiv({ cls: "archivo-row-sub", text: subText });
       row.addEventListener("click", () => this.selectIndex(idx));
     });
     if (this.failedSources.length > 0) {
@@ -1609,107 +1635,98 @@ var ArchivoModal = class extends import_obsidian3.Modal {
       return;
     }
     const bio = this.activeBio(c);
-    if (bio) {
-      const bioSec = this.detailEl.createDiv({ cls: "archivo-bio" });
-      const head = bioSec.createDiv({ cls: "archivo-bio-head" });
-      const toggle = head.createEl("label", { cls: "archivo-bio-toggle" });
-      const cb = toggle.createEl("input", { attr: { type: "checkbox" } });
-      cb.checked = this.includeBio;
-      cb.addEventListener("change", () => {
-        this.includeBio = cb.checked;
-        this.renderDetail();
-        this.renderFooter();
-      });
-      const bioLabelText = this.noteHasBio ? `Replace existing ${this.plugin.settings.bioHeading} text` : `Add to ${this.plugin.settings.bioHeading}`;
-      toggle.createSpan({
-        cls: this.noteHasBio && this.includeBio ? "archivo-overwrite" : "archivo-muted",
-        text: bioLabelText
-      });
-      if (c.bios.length > 1) {
-        const tabs = head.createDiv({ cls: "archivo-bio-tabs" });
-        c.bios.forEach((b, i) => {
-          const tab = tabs.createEl("button", {
-            cls: `archivo-tab${i === this.bioIndex ? " is-active" : ""}`,
-            text: b.label,
-            attr: { type: "button" }
-          });
-          tab.addEventListener("click", () => {
-            this.bioIndex = i;
-            this.renderDetail();
-          });
+    if (bio || c.thumbnail || c.description) {
+      const hero = this.detailEl.createDiv({ cls: "archivo-hero" });
+      if (c.thumbnail) {
+        const thumb = hero.createEl("img", {
+          cls: "archivo-thumb",
+          attr: { src: c.thumbnail, alt: c.title, loading: "lazy", decoding: "async" }
         });
+        thumb.addEventListener("error", () => thumb.remove());
       }
-      bioSec.createDiv({
-        cls: `archivo-bio-text${this.includeBio ? "" : " is-dim"}`,
-        text: bio.text
-      });
-      bioSec.createDiv({
-        cls: "archivo-bio-meta",
-        text: `${bio.label} \xB7 ${bio.licence}`
-      });
-    } else if (c.description) {
-      const lead = this.detailEl.createDiv({ cls: "archivo-bio" });
-      lead.createDiv({ cls: "archivo-bio-text", text: c.description });
-      lead.createDiv({ cls: "archivo-bio-meta", text: c.sourceLabel });
+      const bioCol = hero.createDiv({ cls: "archivo-bio" });
+      if (bio) {
+        const bar = bioCol.createDiv({ cls: "archivo-bio-bar" });
+        if (c.bios.length > 1) {
+          const seg = bar.createDiv({ cls: "archivo-seg", attr: { role: "tablist" } });
+          c.bios.forEach((b, i) => {
+            const tab = seg.createEl("button", {
+              cls: `archivo-seg-btn${i === this.bioIndex ? " is-active" : ""}`,
+              text: b.label,
+              attr: { type: "button", role: "tab", "aria-selected": String(i === this.bioIndex) }
+            });
+            tab.addEventListener("click", () => {
+              this.bioIndex = i;
+              this.renderDetail();
+            });
+          });
+        } else {
+          bar.createSpan({ cls: "archivo-meta", text: bio.label });
+        }
+        const bioToggle = bar.createEl("button", {
+          cls: `archivo-pill-toggle${this.noteHasBio && this.includeBio ? " is-overwrite" : this.includeBio ? " is-on" : ""}`,
+          text: this.noteHasBio ? this.includeBio ? `Replacing ${this.plugin.settings.bioHeading}` : `Keep ${this.plugin.settings.bioHeading}` : this.includeBio ? `Add to ${this.plugin.settings.bioHeading}` : "Skip bio",
+          attr: { type: "button", "aria-pressed": String(this.includeBio) }
+        });
+        bioToggle.addEventListener("click", () => {
+          this.includeBio = !this.includeBio;
+          this.renderDetail();
+          this.renderFooter();
+        });
+        bioCol.createDiv({
+          cls: `archivo-bio-text${this.includeBio ? "" : " is-dim"}`,
+          text: bio.text
+        });
+        bioCol.createDiv({ cls: "archivo-meta", text: bio.licence });
+      } else if (c.description) {
+        bioCol.createDiv({ cls: "archivo-bio-text", text: c.description });
+        bioCol.createDiv({ cls: "archivo-meta", text: c.sourceLabel });
+      }
     }
-    const plan = this.currentPlan();
-    if (plan.length > 0) {
+    const actionable = this.currentPlan().filter((ch) => ch.action !== "same");
+    if (actionable.length > 0) {
       const ledger = this.detailEl.createDiv({ cls: "archivo-ledger" });
-      for (const ch of plan) {
+      for (const ch of actionable) {
         this.renderLedgerRow(ledger, ch);
       }
     }
-    const citeSec = this.detailEl.createDiv({ cls: "archivo-cite" });
-    const citeToggle = citeSec.createEl("label", { cls: "archivo-cite-toggle" });
-    const citeCb = citeToggle.createEl("input", { attr: { type: "checkbox" } });
-    citeCb.checked = this.includeCitation;
-    citeCb.addEventListener("change", () => {
-      this.includeCitation = citeCb.checked;
-      this.renderFooter();
-    });
-    citeToggle.createSpan({ cls: "archivo-cite-text", text: formatCitation(c) });
-    const links = citeSec.createDiv({ cls: "archivo-cite-links" });
+    const sourceRow = this.detailEl.createDiv({ cls: "archivo-source-row" });
+    const links = sourceRow.createDiv({ cls: "archivo-source-links" });
+    links.createSpan({ cls: "archivo-meta", text: "Source: " });
     links.createEl("a", {
       text: c.source === "wikidata" && c.wikidata ? `Wikidata ${c.wikidata}` : c.sourceLabel,
       href: c.sourceUrl,
       attr: { target: "_blank", rel: "noopener" }
     });
     if (c.secondaryUrl && c.secondaryLabel && c.secondaryUrl !== c.sourceUrl) {
-      links.createSpan({ text: " \xB7 " });
+      links.createSpan({ cls: "archivo-meta", text: " \xB7 " });
       links.createEl("a", {
         text: c.secondaryLabel,
         href: c.secondaryUrl,
         attr: { target: "_blank", rel: "noopener" }
       });
-    } else if (c.wikipediaUrl && c.wikipediaUrl !== c.sourceUrl) {
-      links.createSpan({ text: " \xB7 " });
+    }
+    if (c.wikipediaUrl && c.wikipediaUrl !== c.sourceUrl && c.wikipediaUrl !== c.secondaryUrl) {
+      links.createSpan({ cls: "archivo-meta", text: " \xB7 " });
       links.createEl("a", {
         text: "Wikipedia",
         href: c.wikipediaUrl,
         attr: { target: "_blank", rel: "noopener" }
       });
     }
-  }
-  renderLedgerRow(parent, ch) {
-    const row = parent.createEl("label", { cls: `archivo-ledger-row is-${ch.action}` });
-    const cb = row.createEl("input", { attr: { type: "checkbox" } });
-    if (ch.action === "same") {
-      cb.checked = true;
-      cb.disabled = true;
-    } else {
-      cb.checked = ch.action === "add" || ch.action === "replace";
-    }
-    cb.addEventListener("change", () => {
-      if (ch.action === "add" || ch.action === "skip") {
-        if (cb.checked) this.skipRoles.delete(ch.role);
-        else this.skipRoles.add(ch.role);
-      } else if (ch.action === "keep" || ch.action === "replace") {
-        if (cb.checked) this.replaceRoles.add(ch.role);
-        else this.replaceRoles.delete(ch.role);
-      }
+    const citeToggle = sourceRow.createEl("button", {
+      cls: `archivo-pill-toggle${this.includeCitation ? " is-on" : ""}`,
+      text: this.includeCitation ? `Cite in ${this.plugin.settings.citationHeading}` : "Skip citation",
+      attr: { type: "button", "aria-pressed": String(this.includeCitation) }
+    });
+    citeToggle.addEventListener("click", () => {
+      this.includeCitation = !this.includeCitation;
       this.renderDetail();
       this.renderFooter();
     });
+  }
+  renderLedgerRow(parent, ch) {
+    const row = parent.createDiv({ cls: `archivo-ledger-row is-${ch.action}` });
     row.createSpan({ cls: "archivo-ledger-key", text: ch.property });
     const val = row.createSpan({ cls: "archivo-ledger-val" });
     if (ch.action === "keep" || ch.action === "replace") {
@@ -1719,39 +1736,49 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     } else {
       val.textContent = formatFactValue(ch.proposed);
     }
-    const stateLabel = ch.action === "add" ? "" : ch.action;
-    row.createSpan({
-      cls: `archivo-ledger-state${ch.action === "replace" ? " archivo-overwrite" : ""}`,
-      text: stateLabel
-    });
+    if (ch.action === "add" || ch.action === "skip") {
+      const btn = row.createEl("button", {
+        cls: `archivo-row-toggle${ch.action === "skip" ? " is-visible" : ""}`,
+        text: ch.action === "skip" ? "Restore" : "\xD7",
+        attr: {
+          type: "button",
+          "aria-label": ch.action === "skip" ? `Include ${ch.property}` : `Skip ${ch.property}`
+        }
+      });
+      btn.addEventListener("click", () => {
+        if (ch.action === "add") this.skipRoles.add(ch.role);
+        else this.skipRoles.delete(ch.role);
+        this.renderDetail();
+        this.renderFooter();
+      });
+    } else {
+      const btn = row.createEl("button", {
+        cls: `archivo-pill-toggle${ch.action === "replace" ? " is-overwrite" : ""}`,
+        text: ch.action === "replace" ? "Replacing" : "Replace",
+        attr: { type: "button", "aria-pressed": String(ch.action === "replace") }
+      });
+      btn.addEventListener("click", () => {
+        if (ch.action === "replace") this.replaceRoles.delete(ch.role);
+        else this.replaceRoles.add(ch.role);
+        this.renderDetail();
+        this.renderFooter();
+      });
+    }
   }
   renderFooter() {
     const c = this.selected();
-    if (this.loading) {
-      this.summaryEl.textContent = "Searching\u2026";
-      this.copyBtn.disabled = true;
-      this.applyBtn.disabled = true;
-      return;
-    }
-    if (!c) {
-      this.summaryEl.textContent = "";
+    if (this.loading || !c) {
       this.copyBtn.disabled = true;
       this.applyBtn.disabled = true;
       return;
     }
     const plan = this.currentPlan();
-    const adds = plan.filter((ch) => ch.action === "add").length;
-    const replaces = plan.filter((ch) => ch.action === "replace").length;
+    const writes = plan.filter((ch) => ch.action === "add" || ch.action === "replace").length;
     const bio = this.includeBio ? this.activeBio(c) : void 0;
-    const parts = [];
-    if (adds > 0) parts.push(`${adds} ${adds === 1 ? "fact" : "facts"}`);
-    if (replaces > 0) parts.push(`${replaces} replaced`);
-    if (bio) parts.push("bio");
-    if (this.includeCitation) parts.push("citation");
-    this.summaryEl.textContent = parts.length > 0 ? parts.join(" \xB7 ") : "Nothing to change";
+    const hasWork = writes > 0 || Boolean(bio) || this.includeCitation;
     this.copyBtn.disabled = false;
     this.applyBtn.textContent = this.inBatchMode() ? "Add and next" : "Add to note";
-    this.applyBtn.disabled = parts.length === 0;
+    this.applyBtn.disabled = !hasWork;
   }
   async copyCitation() {
     const c = this.selected();

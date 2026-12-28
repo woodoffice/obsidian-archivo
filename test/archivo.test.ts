@@ -153,12 +153,19 @@ void test('providers enrich Wikidata with Getty ULAN and Wikipedia lead bios, pl
     if (url.includes('vocab.getty.edu/ulan/500012591.json')) {
       return {
         referred_to_by: [
-          { classified_as: [{ _label: 'Biography' }], content: 'German-born American weaver trained at the Bauhaus.' },
+          {
+            classified_as: [{ _label: 'Biography' }],
+            content: 'German-born American weaver, textile designer, and printmaker trained in the weaving workshop at the Bauhaus.',
+          },
         ],
       };
     }
     if (url.includes('en.wikipedia.org/api/rest_v1/page/summary/')) {
-      return { type: 'standard', extract: 'Anni Albers was a German-born American textile artist and printmaker.' };
+      return {
+        type: 'standard',
+        extract: 'Anni Albers was a German-born American textile artist and printmaker.',
+        thumbnail: { source: 'https://upload.wikimedia.org/wikipedia/commons/example.jpg' },
+      };
     }
     if (url.includes('api.artic.edu/api/v1/artworks/search')) {
       return {
@@ -191,6 +198,7 @@ void test('providers enrich Wikidata with Getty ULAN and Wikipedia lead bios, pl
   assert.equal(wd[0]?.bios.length, 2);
   assert.equal(wd[0]?.bios[0]?.label, 'Getty ULAN');
   assert.equal(wd[0]?.bios[1]?.label, 'Wikipedia');
+  assert.equal(wd[0]?.thumbnail, 'https://upload.wikimedia.org/wikipedia/commons/example.jpg');
 
   const workSub = subjectFrom(
     'The Great Wave off Kanagawa',
