@@ -71,8 +71,6 @@ export class ArchivoModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass('archivo-modal');
-    // Remove Obsidian's default floating close button so only our grid-aligned close button renders.
-    this.modalEl.querySelector('.modal-close-button')?.remove();
 
     const { contentEl } = this;
     contentEl.empty();
@@ -88,7 +86,7 @@ export class ArchivoModal extends Modal {
     });
     this.batchAutoBtn.addEventListener('click', () => void this.runBatchAutoFill());
 
-    // Aligned 64px header bar (search input + vertically centered close button)
+    // Aligned 64px header bar (uses Obsidian's native close button positioned in styles.css)
     const head = contentEl.createDiv({ cls: 'archivo-head' });
     this.queryInput = head.createEl('input', {
       cls: 'archivo-query',
@@ -98,12 +96,6 @@ export class ArchivoModal extends Modal {
         'aria-label': 'Search reference records',
       },
     });
-    const closeBtn = head.createEl('button', {
-      cls: 'archivo-close',
-      text: '\u00d7',
-      attr: { type: 'button', 'aria-label': 'Close' },
-    });
-    closeBtn.addEventListener('click', () => this.close());
 
     this.bodyEl = contentEl.createDiv({ cls: 'archivo-body is-single' });
     this.listEl = this.bodyEl.createDiv({

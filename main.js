@@ -1395,7 +1395,6 @@ var ArchivoModal = class extends import_obsidian3.Modal {
   busyAuto = false;
   onOpen() {
     this.modalEl.addClass("archivo-modal");
-    this.modalEl.querySelector(".modal-close-button")?.remove();
     const { contentEl } = this;
     contentEl.empty();
     this.batchStripEl = contentEl.createDiv({ cls: "archivo-batch-strip" });
@@ -1416,12 +1415,6 @@ var ArchivoModal = class extends import_obsidian3.Modal {
         "aria-label": "Search reference records"
       }
     });
-    const closeBtn = head.createEl("button", {
-      cls: "archivo-close",
-      text: "\xD7",
-      attr: { type: "button", "aria-label": "Close" }
-    });
-    closeBtn.addEventListener("click", () => this.close());
     this.bodyEl = contentEl.createDiv({ cls: "archivo-body is-single" });
     this.listEl = this.bodyEl.createDiv({
       cls: "archivo-list",

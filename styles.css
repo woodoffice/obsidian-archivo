@@ -33,6 +33,11 @@
   display: none;
 }
 
+.archivo-modal .modal-close-button {
+  top: 18px;
+  right: 22px;
+}
+
 .archivo-modal .modal-content {
   display: flex;
   flex-direction: column;
@@ -81,14 +86,13 @@
   white-space: nowrap;
 }
 
-/* Header bar: 64px, search + single close button dead-center aligned */
+/* Header bar: 64px, search input aligned with Obsidian's native close button */
 .archivo-head {
   flex: none;
   height: 64px;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 24px 0 32px;
+  padding: 0 64px 0 32px;
   border-bottom: 1px solid var(--a-line);
 }
 
@@ -111,30 +115,6 @@
   border: 0;
   border-radius: 0;
   box-shadow: none;
-}
-
-.archivo-modal .archivo-close {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  box-shadow: none;
-  font-size: 20px;
-  line-height: 1;
-  color: var(--a-grey);
-  cursor: pointer;
-}
-
-.archivo-modal .archivo-close:hover {
-  color: var(--a-ink);
-  background: var(--a-hover);
 }
 
 /* Main content grid */
