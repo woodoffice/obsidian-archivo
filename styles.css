@@ -1,7 +1,8 @@
-/* Archivo. Unified 112px + 24px Swiss 2-column grid, 8px spacing scale, three type sizes
-   (20, 14, 12), sans for reading, monospace strictly for property keys and values.
-   Three structural hairlines total. #f64d19 marks explicit overwrites and nothing else. */
-.archivo-modal {
+/* Archivo. Strict 4 / 8 / 16 / 24 / 32 Swiss spacing grid.
+   Unified 24px outer frame margin (search, left list text, close button, and Add to note
+   share exact vertical alignment). 112px + 24px 2-column record grid.
+   Three type sizes (20, 14, 12). Sans for reading, monospace strictly for the ledger. */
+.modal.archivo-modal {
   --a-ink: var(--text-normal);
   --a-grey: var(--text-muted);
   --a-faint: var(--text-faint);
@@ -11,6 +12,7 @@
   --a-warn: #f64d19;
   --a-sans: var(--font-interface);
   --a-mono: var(--font-monospace);
+  --a-edge: 24px;
   --a-col1: 112px;
   --a-gutter: 24px;
   width: min(860px, 94vw);
@@ -28,28 +30,40 @@
   color: var(--a-ink);
 }
 
-.archivo-modal .modal-header,
-.archivo-modal .modal-title:empty {
+.modal.archivo-modal .modal-header,
+.modal.archivo-modal .modal-title:empty {
   display: none;
 }
 
-.archivo-modal .modal-close-button {
-  top: 18px;
-  right: 22px;
+/* Position Obsidian's single native close button centered in the 64px header on the 24px right edge */
+.modal.archivo-modal > .modal-close-button {
+  top: 16px;
+  right: var(--a-edge);
+  inset-inline-end: var(--a-edge);
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+  border-radius: 6px;
 }
 
-.archivo-modal .modal-content {
+.modal.archivo-modal .modal-content {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  padding: 0;
+  margin: 0;
 }
 
-.archivo-modal [hidden] {
+.modal.archivo-modal [hidden] {
   display: none;
 }
 
-.archivo-modal button {
+.modal.archivo-modal button {
   font-family: var(--a-sans);
 }
 
@@ -60,7 +74,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 32px;
+  padding: 8px 64px 8px var(--a-edge);
   background: var(--a-well);
   border-bottom: 1px solid var(--a-line);
   font-size: 12px;
@@ -86,22 +100,22 @@
   white-space: nowrap;
 }
 
-/* Header bar: 64px, search input aligned with Obsidian's native close button */
+/* Header bar: 64px, search starts at exact 24px left edge */
 .archivo-head {
   flex: none;
   height: 64px;
   display: flex;
   align-items: center;
-  padding: 0 64px 0 32px;
+  padding: 0 64px 0 var(--a-edge);
   border-bottom: 1px solid var(--a-line);
 }
 
-.archivo-modal input.archivo-query,
-.archivo-modal input.archivo-query:hover,
-.archivo-modal input.archivo-query:focus {
+.modal.archivo-modal input.archivo-query,
+.modal.archivo-modal input.archivo-query:hover,
+.modal.archivo-modal input.archivo-query:focus {
   flex: 1;
   min-width: 0;
-  height: 40px;
+  height: 32px;
   padding: 0;
   margin: 0;
   font-family: var(--a-sans);
@@ -122,7 +136,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 256px minmax(0, 1fr);
 }
 
 .archivo-body.is-single {
@@ -133,24 +147,24 @@
   display: none;
 }
 
-/* Left candidate index (pure sans, no mono) */
+/* Left candidate index: 12px container + 12px row padding = exact 24px text alignment under search */
 .archivo-list {
   overflow-y: auto;
   border-right: 1px solid var(--a-line);
-  padding: 16px;
+  padding: 16px 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.archivo-modal .archivo-row {
+.modal.archivo-modal .archivo-row {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 2px;
+  gap: 4px;
   width: 100%;
   height: auto;
-  padding: 10px 12px;
+  padding: 8px 12px;
   margin: 0;
   text-align: left;
   border: 0;
@@ -160,11 +174,11 @@
   cursor: pointer;
 }
 
-.archivo-modal .archivo-row:hover {
+.modal.archivo-modal .archivo-row:hover {
   background: var(--a-hover);
 }
 
-.archivo-modal .archivo-row.is-selected {
+.modal.archivo-modal .archivo-row.is-selected {
   background: var(--a-well);
 }
 
@@ -172,12 +186,13 @@
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 12px;
+  gap: 8px;
 }
 
 .archivo-row-title {
   font-size: 14px;
   font-weight: 400;
+  line-height: 1.3;
   color: var(--a-grey);
   min-width: 0;
   overflow: hidden;
@@ -199,6 +214,7 @@
 
 .archivo-row-sub {
   font-size: 12px;
+  line-height: 1.35;
   color: var(--a-grey);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -207,18 +223,18 @@
 
 .archivo-source-warn {
   margin-top: 8px;
-  padding: 6px 12px;
+  padding: 8px 12px;
   font-size: 12px;
   color: var(--a-grey);
 }
 
-/* Right museum record card: ONE shared 112px + 24px vertical axis across bio, properties, source */
+/* Right museum record card: 24px frame padding, 24px section rhythm, 112px + 24px column axis */
 .archivo-detail {
   overflow-y: auto;
-  padding: 32px;
+  padding: var(--a-edge);
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 24px;
 }
 
 .archivo-grid-row {
@@ -245,7 +261,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .archivo-bio-bar {
@@ -256,14 +272,14 @@
   min-height: 24px;
 }
 
-/* Flush-left text tabs: first tab aligns to the exact pixel with bio text and ledger values */
+/* Flush-left text tabs: align to exact pixel with bio text and ledger values */
 .archivo-tabs {
   display: inline-flex;
   align-items: center;
   gap: 16px;
 }
 
-.archivo-modal .archivo-tab {
+.modal.archivo-modal .archivo-tab {
   padding: 0;
   height: auto;
   border: 0;
@@ -276,18 +292,18 @@
   cursor: pointer;
 }
 
-.archivo-modal .archivo-tab:hover {
+.modal.archivo-modal .archivo-tab:hover {
   color: var(--a-ink);
 }
 
-.archivo-modal .archivo-tab.is-active {
+.modal.archivo-modal .archivo-tab.is-active {
   color: var(--a-ink);
   font-weight: 500;
 }
 
 .archivo-bio-text {
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.55;
   color: var(--a-ink);
   max-width: 58ch;
 }
@@ -302,11 +318,11 @@
   color: var(--a-grey);
 }
 
-/* Swiss 2-column property ledger (monospace ONLY here, zero row borders) */
+/* Swiss 2-column property ledger: 8px tight rhythm inside group, monospace ONLY here */
 .archivo-ledger {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .archivo-ledger-row {
@@ -353,8 +369,8 @@
   color: var(--a-faint);
 }
 
-/* Quiet hover-reveal skip action (shared across bio, properties, source) */
-.archivo-modal .archivo-row-toggle {
+/* Quiet hover-reveal skip action */
+.modal.archivo-modal .archivo-row-toggle {
   flex: none;
   padding: 0 6px;
   height: 24px;
@@ -374,19 +390,19 @@
 .archivo-ledger-row:focus-within .archivo-row-toggle,
 .archivo-source-row:hover .archivo-row-toggle,
 .archivo-source-row:focus-within .archivo-row-toggle,
-.archivo-modal .archivo-row-toggle.is-visible {
+.modal.archivo-modal .archivo-row-toggle.is-visible {
   opacity: 1;
 }
 
-.archivo-modal .archivo-row-toggle:hover {
+.modal.archivo-modal .archivo-row-toggle:hover {
   color: var(--a-ink);
   background: var(--a-hover);
 }
 
-/* Explicit overwrite button (only shown when a conflict exists) */
-.archivo-modal .archivo-replace-btn {
+/* Explicit overwrite button (shown only when a conflict exists) */
+.modal.archivo-modal .archivo-replace-btn {
   flex: none;
-  padding: 3px 10px;
+  padding: 4px 8px;
   height: auto;
   border: 1px solid var(--a-line);
   border-radius: 6px;
@@ -397,18 +413,18 @@
   cursor: pointer;
 }
 
-.archivo-modal .archivo-replace-btn:hover {
+.modal.archivo-modal .archivo-replace-btn:hover {
   color: var(--a-ink);
   background: var(--a-hover);
 }
 
-.archivo-modal .archivo-replace-btn.is-overwrite {
+.modal.archivo-modal .archivo-replace-btn.is-overwrite {
   color: var(--a-warn);
   border-color: var(--a-warn);
   font-weight: 500;
 }
 
-/* Source row aligned to the exact same 112px + 24px grid */
+/* Source row aligned on the exact 112px + 24px grid */
 .archivo-source-row {
   align-items: baseline;
 }
@@ -446,23 +462,76 @@
 }
 
 .archivo-empty {
-  padding: 40px 0;
+  padding: 32px 0;
   font-size: 14px;
   color: var(--a-grey);
 }
 
-/* Calm right-aligned footer */
+/* Swiss architectural loading skeleton matching the 112px + 24px grid */
+.archivo-skel {
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--a-well) 0%, var(--a-hover) 45%, var(--a-well) 90%);
+  background-size: 220% 100%;
+  animation: archivo-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes archivo-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.archivo-skel-thumb {
+  width: var(--a-col1);
+  height: var(--a-col1);
+  border-radius: 6px;
+}
+
+.archivo-skel-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.archivo-skel-line {
+  height: 12px;
+}
+
+.archivo-skel-line.is-short { width: 28%; height: 10px; }
+.archivo-skel-line.is-full { width: 92%; }
+.archivo-skel-line.is-wide { width: 84%; }
+.archivo-skel-line.is-mid { width: 56%; }
+
+.archivo-skel-row {
+  align-items: center;
+  height: 22px;
+}
+
+.archivo-skel-key {
+  width: 64px;
+  height: 10px;
+}
+
+.archivo-skel-val {
+  height: 12px;
+}
+
+.archivo-skel-val.is-sm { width: 72px; }
+.archivo-skel-val.is-mid { width: 144px; }
+.archivo-skel-val.is-wide { width: 240px; }
+
+/* Calm right-aligned footer: 24px right edge matches the × close button above */
 .archivo-foot {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 16px;
-  padding: 16px 32px;
+  padding: 16px var(--a-edge);
   border-top: 1px solid var(--a-line);
 }
 
-.archivo-modal .archivo-text-action {
+.modal.archivo-modal .archivo-text-action {
   padding: 4px 2px;
   height: auto;
   border: 0;
@@ -473,25 +542,25 @@
   cursor: pointer;
 }
 
-.archivo-modal .archivo-text-action:hover:enabled {
+.modal.archivo-modal .archivo-text-action:hover:enabled {
   color: var(--a-ink);
 }
 
-.archivo-modal .archivo-text-action:disabled {
+.modal.archivo-modal .archivo-text-action:disabled {
   opacity: 0.35;
   cursor: default;
 }
 
-.archivo-modal .archivo-primary-btn {
+.modal.archivo-modal .archivo-primary-btn {
   font-size: 12px;
   font-weight: 500;
-  padding: 7px 16px;
+  padding: 8px 16px;
   height: auto;
   border-radius: 6px;
   cursor: pointer;
 }
 
-.archivo-modal .archivo-primary-btn:disabled {
+.modal.archivo-modal .archivo-primary-btn:disabled {
   opacity: 0.35;
   cursor: default;
 }
@@ -500,8 +569,15 @@
   margin-left: 8px;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .archivo-skel {
+    animation: none;
+  }
+}
+
 @media (max-width: 720px) {
-  .archivo-modal {
+  .modal.archivo-modal {
+    --a-edge: 16px;
     --a-col1: 80px;
     --a-gutter: 16px;
   }
@@ -518,19 +594,6 @@
   .archivo-list {
     border-right: 0;
     border-bottom: 1px solid var(--a-line);
-    padding: 12px;
-  }
-
-  .archivo-head {
-    padding: 0 12px 0 20px;
-  }
-
-  .archivo-detail {
-    padding: 20px;
-    gap: 24px;
-  }
-
-  .archivo-foot {
-    padding: 14px 20px;
+    padding: 8px 4px;
   }
 }

@@ -256,14 +256,32 @@ export class ArchivoModal extends Modal {
     this.renderAll();
   }
 
+  private renderSkeleton(): void {
+    this.detailEl.empty();
+    const hero = this.detailEl.createDiv({ cls: 'archivo-grid-row archivo-skel-hero', attr: { 'aria-busy': 'true', 'aria-label': 'Loading reference record' } });
+    hero.createDiv({ cls: 'archivo-skel archivo-skel-thumb' });
+    const bioCol = hero.createDiv({ cls: 'archivo-skel-col' });
+    bioCol.createDiv({ cls: 'archivo-skel archivo-skel-line is-short' });
+    bioCol.createDiv({ cls: 'archivo-skel archivo-skel-line is-full' });
+    bioCol.createDiv({ cls: 'archivo-skel archivo-skel-line is-wide' });
+    bioCol.createDiv({ cls: 'archivo-skel archivo-skel-line is-mid' });
+
+    const ledger = this.detailEl.createDiv({ cls: 'archivo-ledger' });
+    const widths = ['is-sm', 'is-sm', 'is-mid', 'is-wide'];
+    for (const w of widths) {
+      const row = ledger.createDiv({ cls: 'archivo-grid-row archivo-skel-row' });
+      row.createDiv({ cls: 'archivo-skel archivo-skel-key' });
+      row.createDiv({ cls: `archivo-skel archivo-skel-val ${w}` });
+    }
+  }
+
   private async runSearch(query: string, isCustomQuery: boolean): Promise<void> {
     const gen = ++this.searchGen;
     this.loading = true;
     this.failedSources = [];
     this.bodyEl.addClass('is-single');
     this.listEl.empty();
-    this.detailEl.empty();
-    this.detailEl.createDiv({ cls: 'archivo-empty', text: 'Looking up reference records…' });
+    this.renderSkeleton();
     this.renderFooter();
 
     try {
@@ -356,10 +374,10 @@ export class ArchivoModal extends Modal {
         });
         thumb.addEventListener('error', () => {
           thumb.remove();
-          leftSlot.createSpan({ cls: 'archivo-ledger-key', text: this.plugin.settings.bioHeading.toLowerCase() });
+          leftSlot.createSpan({ cls: 'archivo-ledger-key', text: bio ? this.plugin.settings.bioHeading.toLowerCase() : 'record' });
         });
       } else {
-        leftSlot.createSpan({ cls: 'archivo-ledger-key', text: this.plugin.settings.bioHeading.toLowerCase() });
+        leftSlot.createSpan({ cls: 'archivo-ledger-key', text: bio ? this.plugin.settings.bioHeading.toLowerCase() : 'record' });
       }
 
       const bioCol = hero.createDiv({ cls: 'archivo-bio' });
