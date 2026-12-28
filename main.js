@@ -28,16 +28,41 @@ var import_obsidian4 = require("obsidian");
 
 // src/net.ts
 var import_obsidian = require("obsidian");
+
+// src/timeout.ts
+var REQUEST_TIMEOUT_MS = 6500;
+function withTimeout(promise, ms, host = window) {
+  return new Promise((resolve, reject) => {
+    const timer = host.setTimeout(() => {
+      reject(new Error(`Request timed out after ${ms} ms`));
+    }, ms);
+    promise.then(
+      (value) => {
+        host.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        host.clearTimeout(timer);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    );
+  });
+}
+
+// src/net.ts
 var USER_AGENT = "Archivo/0.1 (Obsidian plugin by WOOD OFFICE; https://woodoffice.co)";
 var fetchJson = async (url) => {
-  const res = await (0, import_obsidian.requestUrl)({
-    url,
-    headers: {
-      Accept: "application/json, application/ld+json;q=0.9",
-      "Api-User-Agent": USER_AGENT,
-      "User-Agent": USER_AGENT
-    }
-  });
+  const res = await withTimeout(
+    (0, import_obsidian.requestUrl)({
+      url,
+      headers: {
+        Accept: "application/json, application/ld+json;q=0.9",
+        "Api-User-Agent": USER_AGENT,
+        "User-Agent": USER_AGENT
+      }
+    }),
+    REQUEST_TIMEOUT_MS
+  );
   return res.json;
 };
 
@@ -1573,6 +1598,8 @@ var ArchivoModal = class extends import_obsidian3.Modal {
   searchTimer;
   loading = false;
   busyAuto = false;
+  cancelAuto = false;
+  closed = false;
   onOpen() {
     this.modalEl.addClass("archivo-modal");
     const { contentEl } = this;
@@ -1585,7 +1612,15 @@ var ArchivoModal = class extends import_obsidian3.Modal {
       cls: "archivo-text-action",
       attr: { type: "button" }
     });
-    this.batchAutoBtn.addEventListener("click", () => void this.runBatchAutoFill());
+    this.batchAutoBtn.addEventListener("click", () => {
+      if (this.busyAuto) {
+        this.cancelAuto = true;
+        this.batchAutoBtn.disabled = true;
+        this.batchAutoBtn.textContent = "Stopping\u2026";
+      } else {
+        void this.runBatchAutoFill();
+      }
+    });
     const head = contentEl.createDiv({ cls: "archivo-head" });
     this.queryInput = head.createEl("input", {
       cls: "archivo-query",
@@ -1648,6 +1683,8 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     void this.loadFile(this.currentFile);
   }
   onClose() {
+    this.closed = true;
+    this.cancelAuto = true;
     window.clearTimeout(this.searchTimer);
     this.contentEl.empty();
   }
@@ -1682,10 +1719,14 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     this.batchProgressEl.textContent = `${this.queueIndex + 1} of ${this.queue.length}`;
     this.batchPathEl.textContent = this.currentFile.path.replace(/\.md$/i, "");
     const withIds = this.remainingFilesWithIdentifiers();
-    if (withIds.length > 0) {
+    if (this.busyAuto) {
       this.batchAutoBtn.hidden = false;
-      this.batchAutoBtn.disabled = this.busyAuto;
-      this.batchAutoBtn.textContent = this.busyAuto ? "Looking up notes\u2026" : `Look up ${withIds.length} ${withIds.length === 1 ? "note" : "notes"} with identifiers`;
+      this.batchAutoBtn.disabled = this.cancelAuto;
+      this.batchAutoBtn.textContent = this.cancelAuto ? "Stopping\u2026" : "Stop";
+    } else if (withIds.length > 0) {
+      this.batchAutoBtn.hidden = false;
+      this.batchAutoBtn.disabled = false;
+      this.batchAutoBtn.textContent = `Look up ${withIds.length} ${withIds.length === 1 ? "note" : "notes"} with identifiers`;
     } else {
       this.batchAutoBtn.hidden = true;
     }
@@ -1701,13 +1742,20 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     const targets = this.remainingFilesWithIdentifiers();
     if (targets.length === 0) return;
     this.busyAuto = true;
+    this.cancelAuto = false;
     this.renderBatchStrip();
     const completed = /* @__PURE__ */ new Set();
     let updated = 0;
     let unchanged = 0;
     let unresolved = 0;
-    for (const file of targets) {
+    let processed = 0;
+    for (let i = 0; i < targets.length; i++) {
+      if (this.cancelAuto || this.closed) break;
+      const file = targets[i];
+      this.batchProgressEl.textContent = `Looking up ${i + 1} of ${targets.length}`;
+      this.batchPathEl.textContent = file.path.replace(/\.md$/i, "");
       const outcome = await this.plugin.quickFillSilent(file);
+      processed++;
       if (outcome === "updated") {
         updated++;
         completed.add(file);
@@ -1717,13 +1765,20 @@ var ArchivoModal = class extends import_obsidian3.Modal {
       } else {
         unresolved++;
       }
+      if (i < targets.length - 1 && !this.cancelAuto && !this.closed) {
+        await new Promise((resolve) => window.setTimeout(resolve, 300));
+      }
     }
+    const wasStopped = this.cancelAuto && processed < targets.length;
     this.busyAuto = false;
+    this.cancelAuto = false;
     const parts = [];
     if (updated > 0) parts.push(`updated ${updated}`);
     if (unchanged > 0) parts.push(`${unchanged} unchanged`);
     if (unresolved > 0) parts.push(`${unresolved} need review`);
-    new import_obsidian3.Notice(`Batch lookup: ${parts.join(" \xB7 ")}.`);
+    const prefix = wasStopped ? `Stopped (${processed}/${targets.length})` : "Batch lookup";
+    new import_obsidian3.Notice(`${prefix}: ${parts.length > 0 ? parts.join(" \xB7 ") : "nothing changed"}.`);
+    if (this.closed) return;
     const nextIdx = this.queue.findIndex((f, i) => i >= this.queueIndex && !completed.has(f));
     if (nextIdx >= 0) {
       this.queueIndex = nextIdx;

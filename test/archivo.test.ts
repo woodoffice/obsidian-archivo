@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { clearTimeout as nodeClearTimeout, setTimeout as nodeSetTimeout } from 'node:timers';
 import { findAll } from '../src/providers/find.ts';
 import { extractGettyScopeNote } from '../src/providers/getty.ts';
 import { searchMuseums } from '../src/providers/museums.ts';
@@ -17,6 +18,7 @@ import {
 } from '../src/record.ts';
 import { applyPreset, DEFAULT_SETTINGS, PRESETS } from '../src/settings.ts';
 import { subjectFrom } from '../src/subject.ts';
+import { withTimeout } from '../src/timeout.ts';
 import type { FactCandidate, Fetcher } from '../src/types.ts';
 
 void test('extractGettyScopeNote parses Linked Art and SKOS JSON-LD payloads', () => {
@@ -312,4 +314,20 @@ void test('providers handle Getty/Wikipedia bios, AIC CC BY 4.0 licence, and Ope
     isCustomQuery: false,
   });
   assert.equal(all.candidates[0]?.wikidata, 'Q86078');
+});
+
+void test('withTimeout resolves fast calls and rejects stalled requests cleanly', async () => {
+  const nodeTimers = {
+    setTimeout: (fn: () => void, ms: number) => nodeSetTimeout(fn, ms),
+    clearTimeout: (id: unknown) => nodeClearTimeout(id as ReturnType<typeof nodeSetTimeout>),
+  };
+  const fast = await withTimeout(Promise.resolve('ok'), 100, nodeTimers);
+  assert.equal(fast, 'ok');
+
+  let release: (() => void) | undefined;
+  const stalled = new Promise<string>(resolve => {
+    release = () => resolve('late');
+  });
+  await assert.rejects(() => withTimeout(stalled, 20, nodeTimers), /timed out/i);
+  release?.();
 });

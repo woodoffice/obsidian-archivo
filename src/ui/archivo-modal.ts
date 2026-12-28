@@ -74,6 +74,8 @@ export class ArchivoModal extends Modal {
   private searchTimer: number | undefined;
   private loading = false;
   private busyAuto = false;
+  private cancelAuto = false;
+  private closed = false;
 
   constructor(
     app: App,
@@ -103,7 +105,15 @@ export class ArchivoModal extends Modal {
       cls: 'archivo-text-action',
       attr: { type: 'button' },
     });
-    this.batchAutoBtn.addEventListener('click', () => void this.runBatchAutoFill());
+    this.batchAutoBtn.addEventListener('click', () => {
+      if (this.busyAuto) {
+        this.cancelAuto = true;
+        this.batchAutoBtn.disabled = true;
+        this.batchAutoBtn.textContent = 'Stopping…';
+      } else {
+        void this.runBatchAutoFill();
+      }
+    });
 
     // Aligned 64px header bar (uses Obsidian's native close button positioned in styles.css)
     const head = contentEl.createDiv({ cls: 'archivo-head' });
@@ -177,6 +187,8 @@ export class ArchivoModal extends Modal {
   }
 
   onClose(): void {
+    this.closed = true;
+    this.cancelAuto = true;
     window.clearTimeout(this.searchTimer);
     this.contentEl.empty();
   }
@@ -217,12 +229,14 @@ export class ArchivoModal extends Modal {
     this.batchPathEl.textContent = this.currentFile.path.replace(/\.md$/i, '');
 
     const withIds = this.remainingFilesWithIdentifiers();
-    if (withIds.length > 0) {
+    if (this.busyAuto) {
       this.batchAutoBtn.hidden = false;
-      this.batchAutoBtn.disabled = this.busyAuto;
-      this.batchAutoBtn.textContent = this.busyAuto
-        ? 'Looking up notes…'
-        : `Look up ${withIds.length} ${withIds.length === 1 ? 'note' : 'notes'} with identifiers`;
+      this.batchAutoBtn.disabled = this.cancelAuto;
+      this.batchAutoBtn.textContent = this.cancelAuto ? 'Stopping…' : 'Stop';
+    } else if (withIds.length > 0) {
+      this.batchAutoBtn.hidden = false;
+      this.batchAutoBtn.disabled = false;
+      this.batchAutoBtn.textContent = `Look up ${withIds.length} ${withIds.length === 1 ? 'note' : 'notes'} with identifiers`;
     } else {
       this.batchAutoBtn.hidden = true;
     }
@@ -241,15 +255,23 @@ export class ArchivoModal extends Modal {
     if (targets.length === 0) return;
 
     this.busyAuto = true;
+    this.cancelAuto = false;
     this.renderBatchStrip();
 
     const completed = new Set<TFile>();
     let updated = 0;
     let unchanged = 0;
     let unresolved = 0;
+    let processed = 0;
 
-    for (const file of targets) {
+    for (let i = 0; i < targets.length; i++) {
+      if (this.cancelAuto || this.closed) break;
+      const file = targets[i];
+      this.batchProgressEl.textContent = `Looking up ${i + 1} of ${targets.length}`;
+      this.batchPathEl.textContent = file.path.replace(/\.md$/i, '');
+
       const outcome = await this.plugin.quickFillSilent(file);
+      processed++;
       if (outcome === 'updated') {
         updated++;
         completed.add(file);
@@ -259,17 +281,27 @@ export class ArchivoModal extends Modal {
       } else {
         unresolved++;
       }
+
+      // Gentle pacing between notes to avoid hammering public reference APIs.
+      if (i < targets.length - 1 && !this.cancelAuto && !this.closed) {
+        await new Promise<void>(resolve => window.setTimeout(resolve, 300));
+      }
     }
 
+    const wasStopped = this.cancelAuto && processed < targets.length;
     this.busyAuto = false;
+    this.cancelAuto = false;
 
     const parts: string[] = [];
     if (updated > 0) parts.push(`updated ${updated}`);
     if (unchanged > 0) parts.push(`${unchanged} unchanged`);
     if (unresolved > 0) parts.push(`${unresolved} need review`);
-    new Notice(`Batch lookup: ${parts.join(' · ')}.`);
+    const prefix = wasStopped ? `Stopped (${processed}/${targets.length})` : 'Batch lookup';
+    new Notice(`${prefix}: ${parts.length > 0 ? parts.join(' · ') : 'nothing changed'}.`);
 
-    // Remove only completed files from the remaining queue; keep unresolved files for manual review.
+    if (this.closed) return;
+
+    // Remove only completed files from the remaining queue; keep unresolved or unvisited files for review.
     const nextIdx = this.queue.findIndex((f, i) => i >= this.queueIndex && !completed.has(f));
     if (nextIdx >= 0) {
       this.queueIndex = nextIdx;
