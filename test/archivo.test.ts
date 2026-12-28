@@ -167,11 +167,29 @@ void test('proposedValues keeps coordinates off people and applies Atlas preset 
     sourceUrl: 'https://www.wikidata.org/wiki/Q86078',
   };
   const vals = proposedValues(person, { linkMakers: true });
+  assert.equal(vals.type, 'person');
   assert.equal(vals.born, 1899);
   assert.equal(vals.died, 1994);
   assert.equal(vals.dateLabel, '1899–1994');
   assert.equal(vals.nationality, 'German, American');
   assert.equal(vals.coordinates, undefined);
+
+  const place: FactCandidate = {
+    id: 'wikidata:Q34600',
+    source: 'wikidata',
+    sourceLabel: 'Wikidata',
+    evidence: 'search',
+    kind: 'place',
+    title: 'Kyoto',
+    description: 'City in Kansai, Japan',
+    bios: [],
+    wikidata: 'Q34600',
+    coordinates: ['35.0116', '135.7681'],
+    sourceUrl: 'https://www.wikidata.org/wiki/Q34600',
+  };
+  const placeVals = proposedValues(place, { linkMakers: true });
+  assert.equal(placeVals.type, 'place');
+  assert.deepEqual(placeVals.coordinates, ['35.0116', '135.7681']);
 
   const atlas = applyPreset(DEFAULT_SETTINGS, 'atlas');
   assert.equal(atlas.linkMakers, true);

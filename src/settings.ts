@@ -16,6 +16,7 @@ export interface ArchivoSettings {
 }
 
 export const ROLE_LABELS: Record<Role, string> = {
+  type: 'Type (person, place, work…)',
   wikidata: 'Wikidata ID',
   born: 'Born (year)',
   died: 'Died (year)',
@@ -33,6 +34,7 @@ export const ROLE_LABELS: Record<Role, string> = {
 
 export const PRESETS: Record<PresetName, Mapping> = {
   atlas: {
+    type: { property: 'type', enabled: true },
     wikidata: { property: 'wikidata', enabled: true },
     born: { property: 'born', enabled: true },
     died: { property: 'died', enabled: true },
@@ -48,6 +50,7 @@ export const PRESETS: Record<PresetName, Mapping> = {
     url: { property: 'url', enabled: true },
   },
   generic: {
+    type: { property: 'type', enabled: true },
     wikidata: { property: 'wikidata', enabled: true },
     born: { property: 'born', enabled: true },
     died: { property: 'died', enabled: true },

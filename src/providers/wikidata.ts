@@ -9,6 +9,8 @@ const ARTICLE_P31 = new Set(['Q13442814', 'Q191067', 'Q35760', 'Q871232', 'Q5707
 const PLACE_P31 = new Set([
   'Q515', 'Q6256', 'Q486972', 'Q82794', 'Q2221906', 'Q1549591', 'Q5119',
   'Q3957', 'Q532', 'Q8502', 'Q23442', 'Q4022', 'Q165', 'Q839954', 'Q35657', 'Q7275',
+  'Q1749269', 'Q1093829', 'Q484170', 'Q262166', 'Q747074', 'Q2074737', 'Q50337',
+  'Q5107', 'Q9259', 'Q1637706', 'Q5153359',
 ]);
 const BUILDING_OR_SITE_P31 = new Set([
   'Q41176', 'Q33506', 'Q811979', 'Q16970', 'Q32815', 'Q12280', 'Q24354', 'Q4989906', 'Q570116',
@@ -109,7 +111,7 @@ function classifyEntity(claims: UnknownRecord, description: string): { kind: Ent
   if (firstString(claims, 'P212') || firstString(claims, 'P957')) return { kind: 'book', immovable: false };
   if (firstString(claims, 'P356')) return { kind: 'article', immovable: false };
   const desc = description.toLowerCase();
-  if (/\b(?:city|town|village|country|capital|island|region|river|mountain|municipality|province)\b/.test(desc)) {
+  if (/\b(?:city|town|village|country|capital|island|region|river|mountain|municipality|province|prefecture|borough|district|county|state|commune|comune|township|valley|peninsula|harbou?r|port|cave|archaeological|ruins|sanctuary)\b/.test(desc)) {
     return { kind: 'place', immovable: true };
   }
   if (/\b(?:building|cathedral|church|museum|palace|bridge|tower|monument|house|temple)\b/.test(desc)) {
@@ -118,6 +120,7 @@ function classifyEntity(claims: UnknownRecord, description: string): { kind: Ent
   if (/\b(?:painting|photograph|film|typeface|sculpture|print|poster|novel|poem)\b/.test(desc)) {
     return { kind: 'work', immovable: false };
   }
+  if (firstCoordinates(claims)) return { kind: 'place', immovable: true };
   return { kind: 'other', immovable: false };
 }
 

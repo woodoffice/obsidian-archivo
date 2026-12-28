@@ -1,6 +1,7 @@
 import type { BioSnippet, FactCandidate } from './types.ts';
 
 export type Role =
+  | 'type'
   | 'wikidata'
   | 'born'
   | 'died'
@@ -16,6 +17,7 @@ export type Role =
   | 'url';
 
 export const ROLES: readonly Role[] = [
+  'type',
   'wikidata',
   'born',
   'died',
@@ -111,6 +113,7 @@ export function proposedValues(
 ): Partial<Record<Role, FactValue>> {
   const out: Partial<Record<Role, FactValue>> = {};
 
+  if (c.kind !== 'other') out.type = c.kind;
   if (c.wikidata) out.wikidata = c.wikidata;
   if (c.kind === 'person') {
     if (c.born !== undefined) out.born = c.born;

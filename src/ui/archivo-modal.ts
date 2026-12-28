@@ -10,7 +10,26 @@ import {
   type Change,
   type Role,
 } from '../record.ts';
-import { SOURCE_INFO, type BioSnippet, type FactCandidate, type SourceId, type Subject } from '../types.ts';
+import { SOURCE_INFO, type BioSnippet, type EntityKind, type FactCandidate, type SourceId, type Subject } from '../types.ts';
+
+const KIND_LABELS: Record<EntityKind, string> = {
+  person: 'Person',
+  place: 'Place',
+  work: 'Work',
+  book: 'Book',
+  article: 'Article',
+  organisation: 'Organisation',
+  other: 'Record',
+};
+
+function candidateSubtitle(c: FactCandidate): string {
+  const kind = KIND_LABELS[c.kind];
+  const raw = (c.description || c.sourceLabel).trim();
+  if (!raw) return kind;
+  // Avoid repeating "Book · Book by ..." or "Place · Place ..."
+  const stripped = raw.replace(new RegExp(`^${kind}(?:\\s+by)?\\s*[:\\-·]?\\s*`, 'i'), '').trim();
+  return stripped ? `${kind} · ${stripped}` : kind;
+}
 
 function yearText(c: FactCandidate): string {
   if (c.kind === 'person') {
@@ -352,7 +371,7 @@ export class ArchivoModal extends Modal {
       const yr = yearText(c);
       if (yr) top.createSpan({ cls: 'archivo-row-year', text: yr });
 
-      row.createDiv({ cls: 'archivo-row-sub', text: c.description || c.sourceLabel });
+      row.createDiv({ cls: 'archivo-row-sub', text: candidateSubtitle(c) });
       row.addEventListener('click', () => this.selectIndex(idx));
     });
 
@@ -381,18 +400,20 @@ export class ArchivoModal extends Modal {
     if (bio || c.thumbnail || c.description) {
       const hero = this.detailEl.createDiv({ cls: 'archivo-grid-row archivo-hero' });
       const leftSlot = hero.createDiv({ cls: 'archivo-left-slot' });
+      const kindLabel = KIND_LABELS[c.kind];
 
       if (c.thumbnail) {
         const thumb = leftSlot.createEl('img', {
           cls: 'archivo-thumb',
           attr: { src: c.thumbnail, alt: c.title, loading: 'lazy', decoding: 'async' },
         });
+        const caption = leftSlot.createDiv({ cls: 'archivo-kind-label', text: kindLabel });
         thumb.addEventListener('error', () => {
           thumb.remove();
-          leftSlot.createSpan({ cls: 'archivo-ledger-key', text: bio ? this.plugin.settings.bioHeading.toLowerCase() : 'record' });
+          caption.addClass('is-solo');
         });
       } else {
-        leftSlot.createSpan({ cls: 'archivo-ledger-key', text: bio ? this.plugin.settings.bioHeading.toLowerCase() : 'record' });
+        leftSlot.createDiv({ cls: 'archivo-kind-label is-solo', text: kindLabel });
       }
 
       const bioCol = hero.createDiv({ cls: 'archivo-bio' });

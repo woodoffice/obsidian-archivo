@@ -534,7 +534,18 @@ var PLACE_P31 = /* @__PURE__ */ new Set([
   "Q165",
   "Q839954",
   "Q35657",
-  "Q7275"
+  "Q7275",
+  "Q1749269",
+  "Q1093829",
+  "Q484170",
+  "Q262166",
+  "Q747074",
+  "Q2074737",
+  "Q50337",
+  "Q5107",
+  "Q9259",
+  "Q1637706",
+  "Q5153359"
 ]);
 var BUILDING_OR_SITE_P31 = /* @__PURE__ */ new Set([
   "Q41176",
@@ -648,7 +659,7 @@ function classifyEntity(claims, description) {
   if (firstString(claims, "P212") || firstString(claims, "P957")) return { kind: "book", immovable: false };
   if (firstString(claims, "P356")) return { kind: "article", immovable: false };
   const desc = description.toLowerCase();
-  if (/\b(?:city|town|village|country|capital|island|region|river|mountain|municipality|province)\b/.test(desc)) {
+  if (/\b(?:city|town|village|country|capital|island|region|river|mountain|municipality|province|prefecture|borough|district|county|state|commune|comune|township|valley|peninsula|harbou?r|port|cave|archaeological|ruins|sanctuary)\b/.test(desc)) {
     return { kind: "place", immovable: true };
   }
   if (/\b(?:building|cathedral|church|museum|palace|bridge|tower|monument|house|temple)\b/.test(desc)) {
@@ -657,6 +668,7 @@ function classifyEntity(claims, description) {
   if (/\b(?:painting|photograph|film|typeface|sculpture|print|poster|novel|poem)\b/.test(desc)) {
     return { kind: "work", immovable: false };
   }
+  if (firstCoordinates(claims)) return { kind: "place", immovable: true };
   return { kind: "other", immovable: false };
 }
 function pickLangText(map, lang) {
@@ -937,6 +949,7 @@ async function findAll(fetcher, query, subject, options) {
 
 // src/record.ts
 var ROLES = [
+  "type",
   "wikidata",
   "born",
   "died",
@@ -988,6 +1001,7 @@ function formatYearLabel(year) {
 }
 function proposedValues(c, opts) {
   const out = {};
+  if (c.kind !== "other") out.type = c.kind;
   if (c.wikidata) out.wikidata = c.wikidata;
   if (c.kind === "person") {
     if (c.born !== void 0) out.born = c.born;
@@ -1274,6 +1288,7 @@ var SOURCE_INFO = {
 
 // src/settings.ts
 var ROLE_LABELS = {
+  type: "Type (person, place, work\u2026)",
   wikidata: "Wikidata ID",
   born: "Born (year)",
   died: "Died (year)",
@@ -1290,6 +1305,7 @@ var ROLE_LABELS = {
 };
 var PRESETS = {
   atlas: {
+    type: { property: "type", enabled: true },
     wikidata: { property: "wikidata", enabled: true },
     born: { property: "born", enabled: true },
     died: { property: "died", enabled: true },
@@ -1305,6 +1321,7 @@ var PRESETS = {
     url: { property: "url", enabled: true }
   },
   generic: {
+    type: { property: "type", enabled: true },
     wikidata: { property: "wikidata", enabled: true },
     born: { property: "born", enabled: true },
     died: { property: "died", enabled: true },
@@ -1493,6 +1510,22 @@ var ArchivoSettingTab = class extends import_obsidian2.PluginSettingTab {
 
 // src/ui/archivo-modal.ts
 var import_obsidian3 = require("obsidian");
+var KIND_LABELS = {
+  person: "Person",
+  place: "Place",
+  work: "Work",
+  book: "Book",
+  article: "Article",
+  organisation: "Organisation",
+  other: "Record"
+};
+function candidateSubtitle(c) {
+  const kind = KIND_LABELS[c.kind];
+  const raw = (c.description || c.sourceLabel).trim();
+  if (!raw) return kind;
+  const stripped = raw.replace(new RegExp(`^${kind}(?:\\s+by)?\\s*[:\\-\xB7]?\\s*`, "i"), "").trim();
+  return stripped ? `${kind} \xB7 ${stripped}` : kind;
+}
 function yearText(c) {
   if (c.kind === "person") {
     if (c.born !== void 0 && c.died !== void 0) {
@@ -1782,7 +1815,7 @@ var ArchivoModal = class extends import_obsidian3.Modal {
       top.createSpan({ cls: "archivo-row-title", text: c.title });
       const yr = yearText(c);
       if (yr) top.createSpan({ cls: "archivo-row-year", text: yr });
-      row.createDiv({ cls: "archivo-row-sub", text: c.description || c.sourceLabel });
+      row.createDiv({ cls: "archivo-row-sub", text: candidateSubtitle(c) });
       row.addEventListener("click", () => this.selectIndex(idx));
     });
     if (this.failedSources.length > 0) {
@@ -1806,17 +1839,19 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     if (bio || c.thumbnail || c.description) {
       const hero = this.detailEl.createDiv({ cls: "archivo-grid-row archivo-hero" });
       const leftSlot = hero.createDiv({ cls: "archivo-left-slot" });
+      const kindLabel = KIND_LABELS[c.kind];
       if (c.thumbnail) {
         const thumb = leftSlot.createEl("img", {
           cls: "archivo-thumb",
           attr: { src: c.thumbnail, alt: c.title, loading: "lazy", decoding: "async" }
         });
+        const caption = leftSlot.createDiv({ cls: "archivo-kind-label", text: kindLabel });
         thumb.addEventListener("error", () => {
           thumb.remove();
-          leftSlot.createSpan({ cls: "archivo-ledger-key", text: bio ? this.plugin.settings.bioHeading.toLowerCase() : "record" });
+          caption.addClass("is-solo");
         });
       } else {
-        leftSlot.createSpan({ cls: "archivo-ledger-key", text: bio ? this.plugin.settings.bioHeading.toLowerCase() : "record" });
+        leftSlot.createDiv({ cls: "archivo-kind-label is-solo", text: kindLabel });
       }
       const bioCol = hero.createDiv({ cls: "archivo-bio" });
       if (bio) {
