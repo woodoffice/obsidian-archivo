@@ -217,15 +217,16 @@ async function searchArtInstitute(fetcher, query) {
     const year = typeof rec.date_start === "number" && Number.isFinite(rec.date_start) && rec.date_start !== 0 ? Math.trunc(rec.date_start) : void 0;
     const dateLabel = typeof rec.date_display === "string" ? rec.date_display.trim() : void 0;
     const medium = typeof rec.medium_display === "string" ? rec.medium_display.trim() : "";
-    const rawDesc = typeof rec.short_description === "string" && rec.short_description.trim() ? rec.short_description : typeof rec.description === "string" ? rec.description : "";
+    const hasShort = typeof rec.short_description === "string" && rec.short_description.trim().length > 0;
+    const rawDesc = hasShort ? rec.short_description : typeof rec.description === "string" ? rec.description : "";
     const noteText = stripTags(rawDesc);
     const pageUrl = `https://www.artic.edu/artworks/${String(id)}`;
     const imageId = typeof rec.image_id === "string" && rec.image_id.trim() ? rec.image_id.trim() : "";
     const thumbnail = imageId ? `https://www.artic.edu/iiif/2/${encodeURIComponent(imageId)}/full/200,/0/default.jpg` : void 0;
     const bios = noteText ? [{
-      id: "artic",
+      id: hasShort ? "artic-short" : "artic-description",
       label: "Art Institute of Chicago",
-      licence: "CC0 metadata \xB7 credit AIC",
+      licence: "CC BY 4.0 \xB7 Art Institute of Chicago",
       text: noteText,
       url: pageUrl
     }] : [];
@@ -332,6 +333,59 @@ function pickBestIsbn(list) {
   const cleaned = list.map(parseIsbn).filter(Boolean);
   return cleaned.find((x) => x.length === 13) ?? cleaned[0];
 }
+function parseEditionYear(publishDate) {
+  const m = /\b(\d{4})\b/.exec(publishDate);
+  if (!m) return void 0;
+  const y = Number(m[1]);
+  return Number.isFinite(y) && y > 0 ? y : void 0;
+}
+async function fetchExactEdition(fetcher, isbn) {
+  const editionUrl = `https://openlibrary.org/isbn/${encodeURIComponent(isbn)}.json`;
+  const ed = asRec3(await fetcher(editionUrl));
+  const title = typeof ed.title === "string" ? ed.title.trim() : "";
+  const key = typeof ed.key === "string" ? ed.key.trim() : "";
+  if (!title || !key) return null;
+  const publishDate = typeof ed.publish_date === "string" ? ed.publish_date.trim() : "";
+  const year = parseEditionYear(publishDate);
+  const publisher = asStrings2(ed.publishers)[0];
+  const isbn13 = asStrings2(ed.isbn_13).map(parseIsbn).find(Boolean);
+  const isbn10 = asStrings2(ed.isbn_10).map(parseIsbn).find(Boolean);
+  const resolvedIsbn = isbn13 || isbn10 || isbn;
+  const authorKeys = (Array.isArray(ed.authors) ? ed.authors : []).map((a) => asRec3(a).key).filter((k) => typeof k === "string" && k.startsWith("/authors/")).slice(0, 4);
+  const makers = [];
+  if (authorKeys.length > 0) {
+    const settled = await Promise.allSettled(
+      authorKeys.map((k) => fetcher(`https://openlibrary.org${k}.json`))
+    );
+    for (const res of settled) {
+      if (res.status !== "fulfilled") continue;
+      const name = asRec3(res.value).name;
+      if (typeof name === "string" && name.trim()) makers.push(name.trim());
+    }
+  }
+  if (makers.length === 0 && typeof ed.by_statement === "string" && ed.by_statement.trim()) {
+    makers.push(ed.by_statement.replace(/^by\s+/i, "").trim());
+  }
+  const pageUrl = `https://openlibrary.org${key.startsWith("/") ? key : `/${key}`}`;
+  const descParts = [makers.length > 0 ? `Edition by ${makers.slice(0, 2).join(", ")}` : "Book edition", publisher].filter(Boolean);
+  return {
+    id: `openlibrary:${key}`,
+    source: "openlibrary",
+    sourceLabel: "Open Library",
+    evidence: "exact-id",
+    kind: "book",
+    title,
+    description: descParts.join(" \xB7 "),
+    bios: [],
+    year,
+    dateLabel: publishDate || void 0,
+    makers: makers.length > 0 ? makers : void 0,
+    publisher,
+    isbn: resolvedIsbn,
+    url: pageUrl,
+    sourceUrl: pageUrl
+  };
+}
 async function searchOpenLibrary(fetcher, query, subject, isCustomQuery) {
   const trimmed = query.trim();
   if (/^Q\d+$/i.test(trimmed)) return [];
@@ -340,18 +394,16 @@ async function searchOpenLibrary(fetcher, query, subject, isCustomQuery) {
   }
   const queryIsbn = parseIsbn(trimmed);
   const directIsbn = queryIsbn || (!isCustomQuery ? subject.isbn : "");
-  let url;
-  let evidence;
   if (directIsbn) {
-    url = `https://openlibrary.org/search.json?isbn=${encodeURIComponent(directIsbn)}&fields=key,title,author_name,first_publish_year,publisher,isbn&limit=4`;
-    evidence = "exact-id";
-  } else if (trimmed) {
-    const authorHint = !isCustomQuery && subject.makers[0] ? `&author=${encodeURIComponent(subject.makers[0])}` : "";
-    url = `https://openlibrary.org/search.json?title=${encodeURIComponent(trimmed)}${authorHint}&fields=key,title,author_name,first_publish_year,publisher,isbn&limit=4`;
-    evidence = "search";
-  } else {
-    return [];
+    try {
+      const edition = await fetchExactEdition(fetcher, directIsbn);
+      if (edition) return [edition];
+    } catch {
+    }
   }
+  if (!trimmed) return [];
+  const authorHint = !isCustomQuery && subject.makers[0] ? `&author=${encodeURIComponent(subject.makers[0])}` : "";
+  const url = `https://openlibrary.org/search.json?title=${encodeURIComponent(trimmed)}${authorHint}&fields=key,title,author_name,first_publish_year,publisher,isbn&limit=4`;
   const data = asRec3(await fetcher(url));
   const docs = Array.isArray(data.docs) ? data.docs : [];
   const candidates = [];
@@ -363,14 +415,14 @@ async function searchOpenLibrary(fetcher, query, subject, isCustomQuery) {
     const makers = asStrings2(doc.author_name).slice(0, 4);
     const year = typeof doc.first_publish_year === "number" && Number.isFinite(doc.first_publish_year) ? Math.trunc(doc.first_publish_year) : void 0;
     const publisher = asStrings2(doc.publisher)[0];
-    const isbn = directIsbn || pickBestIsbn(asStrings2(doc.isbn));
+    const isbn = pickBestIsbn(asStrings2(doc.isbn));
     const workUrl = `https://openlibrary.org${key.startsWith("/") ? key : `/${key}`}`;
     const descParts = [makers.length > 0 ? `Book by ${makers.slice(0, 2).join(", ")}` : "Book", publisher].filter(Boolean);
     candidates.push({
       id: `openlibrary:${key}`,
       source: "openlibrary",
       sourceLabel: "Open Library",
-      evidence,
+      evidence: "search",
       kind: "book",
       title,
       description: descParts.join(" \xB7 "),
@@ -914,14 +966,17 @@ function normalizeComparable(value) {
   if (typeof value === "boolean") return String(value);
   return "";
 }
-function valuesEqual(current, proposed) {
-  if (typeof proposed === "number") return Number(current) === proposed && !isEmpty(current);
-  if (Array.isArray(proposed)) {
-    const curArr = Array.isArray(current) ? current : isEmpty(current) ? [] : [current];
-    if (curArr.length !== proposed.length) return false;
-    return proposed.every((item, i) => normalizeComparable(curArr[i]) === normalizeComparable(item));
+function valuesEqual(a, b) {
+  if (isEmpty(a) && isEmpty(b)) return true;
+  if (typeof b === "number" && !isEmpty(a)) return Number(a) === b;
+  if (typeof a === "number" && !isEmpty(b)) return Number(b) === a;
+  if (Array.isArray(b) || Array.isArray(a)) {
+    const arrA = Array.isArray(a) ? a : isEmpty(a) ? [] : [a];
+    const arrB = Array.isArray(b) ? b : isEmpty(b) ? [] : [b];
+    if (arrA.length !== arrB.length) return false;
+    return arrB.every((item, i) => normalizeComparable(arrA[i]) === normalizeComparable(item));
   }
-  return normalizeComparable(current) === normalizeComparable(proposed);
+  return normalizeComparable(a) === normalizeComparable(b);
 }
 function formatFactValue(value) {
   if (isEmpty(value)) return "\u2014";
@@ -981,35 +1036,109 @@ function cloneValue(v) {
   return Array.isArray(v) ? [...v] : v;
 }
 function applyChanges(fm, changes) {
-  const previous = {};
+  const applied = {};
+  const skipped = [];
   for (const ch of changes) {
     if (ch.action !== "add" && ch.action !== "replace") continue;
-    previous[ch.property] = Object.prototype.hasOwnProperty.call(fm, ch.property) ? cloneValue(fm[ch.property]) : void 0;
+    const hasOwn = Object.prototype.hasOwnProperty.call(fm, ch.property);
+    const live = hasOwn ? fm[ch.property] : void 0;
+    if (ch.action === "add" && !isEmpty(live)) {
+      if (!valuesEqual(live, ch.proposed)) skipped.push(ch.property);
+      continue;
+    }
+    if (ch.action === "replace" && !valuesEqual(live, ch.current)) {
+      skipped.push(ch.property);
+      continue;
+    }
+    applied[ch.property] = {
+      previous: hasOwn ? cloneValue(live) : void 0,
+      written: cloneValue(ch.proposed)
+    };
     fm[ch.property] = cloneValue(ch.proposed);
   }
-  return previous;
+  return { applied, skipped };
 }
-function restore(fm, previous) {
-  for (const [key, value] of Object.entries(previous)) {
-    if (value === void 0) delete fm[key];
-    else fm[key] = cloneValue(value);
+function restore(fm, applied) {
+  const restored = [];
+  const skipped = [];
+  for (const [key, entry] of Object.entries(applied)) {
+    const live = Object.prototype.hasOwnProperty.call(fm, key) ? fm[key] : void 0;
+    if (!valuesEqual(live, entry.written)) {
+      skipped.push(key);
+      continue;
+    }
+    if (entry.previous === void 0) delete fm[key];
+    else fm[key] = cloneValue(entry.previous);
+    restored.push(key);
   }
+  return { restored, skipped };
 }
 var FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
 function stripHtmlComments(s) {
   return s.replace(/<!--[\s\S]*?-->/g, "").trim();
 }
 function findSectionRange(text, heading) {
-  const clean2 = heading.trim() || "About";
-  const escaped = clean2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`^(#{2,3})[ \\t]+${escaped}[ \\t]*$`, "im");
-  const match = re.exec(text);
-  if (!match) return null;
-  const headingEnd = match.index + match[0].length;
-  const rest = text.slice(headingEnd);
-  const next = /\r?\n#{1,3}\s+/.exec(rest);
-  const sectionEnd = next ? headingEnd + next.index : text.length;
-  return { headingEnd, sectionEnd, content: text.slice(headingEnd, sectionEnd) };
+  const target = (heading.trim() || "About").toLowerCase();
+  const fmMatch = FRONTMATTER.exec(text);
+  const bodyOffset = fmMatch ? fmMatch[0].length : 0;
+  const lines = text.slice(bodyOffset).split(/\r?\n/);
+  const offsets = [];
+  let cursor = bodyOffset;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const start = cursor;
+    const end = start + line.length;
+    offsets.push({ start, end, line });
+    const rest = text.slice(end);
+    const nl = rest.startsWith("\r\n") ? 2 : rest.startsWith("\n") ? 1 : 0;
+    cursor = end + nl;
+  }
+  let fenceChar = "";
+  let fenceLen = 0;
+  let foundLevel = 0;
+  let headingEnd = -1;
+  for (let i = 0; i < offsets.length; i++) {
+    const { start, end, line } = offsets[i];
+    const fence = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      const marker = fence[1];
+      if (!fenceChar) {
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*$/.test(line)) {
+        fenceChar = "";
+        fenceLen = 0;
+      }
+      continue;
+    }
+    if (fenceChar) continue;
+    const h = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line);
+    if (!h) continue;
+    const level = h[1].length;
+    const title = h[2].trim().toLowerCase();
+    if (foundLevel > 0) {
+      if (level <= foundLevel) {
+        return {
+          headingEnd,
+          sectionEnd: start,
+          level: foundLevel,
+          content: text.slice(headingEnd, start)
+        };
+      }
+    } else if ((level === 2 || level === 3) && title === target) {
+      foundLevel = level;
+      headingEnd = end;
+    }
+  }
+  if (foundLevel > 0) {
+    return {
+      headingEnd,
+      sectionEnd: text.length,
+      level: foundLevel,
+      content: text.slice(headingEnd)
+    };
+  }
+  return null;
 }
 function hasAuthoredBio(text, heading = "About") {
   const sec = findSectionRange(text, heading);
@@ -1024,16 +1153,21 @@ function placeBio(text, bioText, heading = "About", replace = false) {
   if (!cleanBio) return text;
   const sec = findSectionRange(text, heading);
   if (sec) {
-    if (!replace && stripHtmlComments(sec.content).length > 0) return text;
+    const existingProse = stripHtmlComments(sec.content);
+    if (!replace && existingProse.length > 0) return text;
+    const preservedComments = !replace ? (sec.content.match(/<!--[\s\S]*?-->/g) ?? []).map((c) => c.trim()).filter(Boolean) : [];
     const before = text.slice(0, sec.headingEnd);
     const after = text.slice(sec.sectionEnd).replace(/^\s*/, "");
+    const inner = preservedComments.length > 0 ? `${preservedComments.join("\n")}
+
+${cleanBio}` : cleanBio;
     return after ? `${before}
 
-${cleanBio}
+${inner}
 
 ${after}` : `${before}
 
-${cleanBio}
+${inner}
 `;
   }
   if (!replace && hasAuthoredBio(text, heading)) return text;
@@ -1055,7 +1189,7 @@ ${body}` : `${block}
 
 ${body}`;
 }
-function formatCitation(c) {
+function formatCitation(c, chosenBio) {
   const parts = [];
   if (c.makers?.length) {
     const authors = c.makers.length > 3 ? `${c.makers.slice(0, 3).join(", ")} et al.` : c.makers.join(", ");
@@ -1077,22 +1211,35 @@ function formatCitation(c) {
   if (pubParts.length > 0) parts.push(`${pubParts.join(", ")}.`);
   if (c.isbn) parts.push(`ISBN ${c.isbn}.`);
   if (c.doi) parts.push(`DOI: ${c.doi}.`);
-  const linkLabel = c.source === "wikidata" && c.wikidata ? `Wikidata ${c.wikidata}` : c.sourceLabel;
-  const links = [`[${linkLabel}](${c.sourceUrl})`];
-  if (c.secondaryUrl && c.secondaryLabel && c.secondaryUrl !== c.sourceUrl) {
-    links.push(`[${c.secondaryLabel}](${c.secondaryUrl})`);
-  } else if (c.wikipediaUrl && c.wikipediaUrl !== c.sourceUrl) {
-    links.push(`[Wikipedia](${c.wikipediaUrl})`);
+  const linkEntries = [];
+  const addLink = (label, url) => {
+    if (!url || linkEntries.some((e) => e.url === url)) return;
+    linkEntries.push({ label, url });
+  };
+  const primaryLabel = c.source === "wikidata" && c.wikidata ? `Wikidata ${c.wikidata}` : c.sourceLabel;
+  addLink(primaryLabel, c.sourceUrl);
+  if (chosenBio?.url) {
+    addLink(chosenBio.label, chosenBio.url);
+  } else if (c.secondaryUrl && c.secondaryLabel) {
+    addLink(c.secondaryLabel, c.secondaryUrl);
+  } else if (c.wikipediaUrl) {
+    addLink("Wikipedia", c.wikipediaUrl);
   }
-  parts.push(links.join(" \xB7 "));
+  parts.push(linkEntries.map((e) => `[${e.label}](${e.url})`).join(" \xB7 "));
   return parts.join(" ").replace(/\s+/g, " ").trim();
+}
+function sectionContainsLink(sectionContent, citation, url) {
+  if (sectionContent.includes(citation)) return true;
+  if (!url) return false;
+  const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`\\]\\(${escaped}\\)|(?:^|[\\s<(])${escaped}(?:$|[\\s>),.;])`).test(sectionContent);
 }
 function placeCitation(text, citation, sourceUrl, heading = "Sources") {
   if (!citation.trim()) return text;
-  if (text.includes(citation) || sourceUrl && text.includes(sourceUrl)) return text;
   const bullet = `- ${citation}`;
   const sec = findSectionRange(text, heading);
   if (sec) {
+    if (sectionContainsLink(sec.content, citation, sourceUrl)) return text;
     const before = text.slice(0, sec.sectionEnd).replace(/\s*$/, "");
     const after = text.slice(sec.sectionEnd).replace(/^\s*/, "");
     return after ? `${before}
@@ -1119,7 +1266,7 @@ var import_obsidian2 = require("obsidian");
 var SOURCE_IDS = ["wikidata", "getty", "museums", "openlibrary", "crossref"];
 var SOURCE_INFO = {
   wikidata: { name: "Wikidata and Wikipedia", desc: "People, places, works, dates, coordinates, lead bios and QIDs." },
-  getty: { name: "Getty ULAN and TGN", desc: "Authoritative artist and historical place bios linked through Wikidata." },
+  getty: { name: "Getty ULAN and TGN", desc: "Artist and place records linked from Wikidata." },
   museums: { name: "Museums (The Met and Art Institute of Chicago)", desc: "Artwork dates, makers, holding institutions and catalogue notes." },
   openlibrary: { name: "Open Library", desc: "Books, authors, publishers, publication years and ISBNs." },
   crossref: { name: "Crossref", desc: "Articles, essays, books, publishers and DOIs." }
@@ -1270,8 +1417,8 @@ var ArchivoSettingTab = class extends import_obsidian2.PluginSettingTab {
         heading: "Bio and citations",
         items: [
           {
-            name: "Propose bio when empty",
-            desc: "Pre-select adding a short bio from Getty, Wikipedia or museum catalogues when the note has no body text.",
+            name: "Include a bio by default",
+            desc: "Select the bio when the note has room for one under About.",
             control: { type: "toggle", key: "insertBio" }
           },
           {
@@ -1292,7 +1439,7 @@ var ArchivoSettingTab = class extends import_obsidian2.PluginSettingTab {
             visible: () => s().appendCitation
           },
           {
-            name: "Link makers as wikilinks",
+            name: "Link makers to notes",
             desc: "Format author and maker names as [[name]] links instead of plain text.",
             control: { type: "toggle", key: "linkMakers" }
           }
@@ -1460,9 +1607,6 @@ var ArchivoModal = class extends import_obsidian3.Modal {
         if (this.candidates.length <= 1) return;
         event.preventDefault();
         this.selectIndex(Math.max(0, this.selectedIndex - 1));
-      } else if (event.key === "Tab" && this.inBatchMode()) {
-        event.preventDefault();
-        void this.advanceQueue();
       } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         void this.applySelected();
@@ -1504,16 +1648,16 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     this.skipBtn.hidden = false;
     this.batchProgressEl.textContent = `${this.queueIndex + 1} of ${this.queue.length}`;
     this.batchPathEl.textContent = this.currentFile.path.replace(/\.md$/i, "");
-    const exactRemaining = this.remainingExactFiles();
-    if (exactRemaining.length > 0) {
+    const withIds = this.remainingFilesWithIdentifiers();
+    if (withIds.length > 0) {
       this.batchAutoBtn.hidden = false;
       this.batchAutoBtn.disabled = this.busyAuto;
-      this.batchAutoBtn.textContent = this.busyAuto ? "Filling exact matches\u2026" : `Auto-fill ${exactRemaining.length} exact ${exactRemaining.length === 1 ? "match" : "matches"}`;
+      this.batchAutoBtn.textContent = this.busyAuto ? "Looking up notes\u2026" : `Look up ${withIds.length} ${withIds.length === 1 ? "note" : "notes"} with identifiers`;
     } else {
       this.batchAutoBtn.hidden = true;
     }
   }
-  remainingExactFiles() {
+  remainingFilesWithIdentifiers() {
     return this.queue.slice(this.queueIndex).filter((file) => {
       const s = this.plugin.subject(file);
       return Boolean(s.wikidata || s.wikipediaTitle || s.isbn || s.doi);
@@ -1521,18 +1665,33 @@ var ArchivoModal = class extends import_obsidian3.Modal {
   }
   async runBatchAutoFill() {
     if (this.busyAuto) return;
-    const targets = this.remainingExactFiles();
+    const targets = this.remainingFilesWithIdentifiers();
     if (targets.length === 0) return;
     this.busyAuto = true;
     this.renderBatchStrip();
+    const completed = /* @__PURE__ */ new Set();
     let updated = 0;
+    let unchanged = 0;
+    let unresolved = 0;
     for (const file of targets) {
-      const ok = await this.plugin.quickFillSilent(file);
-      if (ok) updated++;
+      const outcome = await this.plugin.quickFillSilent(file);
+      if (outcome === "updated") {
+        updated++;
+        completed.add(file);
+      } else if (outcome === "unchanged") {
+        unchanged++;
+        completed.add(file);
+      } else {
+        unresolved++;
+      }
     }
     this.busyAuto = false;
-    new import_obsidian3.Notice(updated > 0 ? `Archivo filled ${updated} exact-match ${updated === 1 ? "note" : "notes"}.` : "No empty fields left on exact-match notes.");
-    const nextIdx = this.queue.findIndex((f, i) => i >= this.queueIndex && !targets.includes(f));
+    const parts = [];
+    if (updated > 0) parts.push(`updated ${updated}`);
+    if (unchanged > 0) parts.push(`${unchanged} unchanged`);
+    if (unresolved > 0) parts.push(`${unresolved} need review`);
+    new import_obsidian3.Notice(`Batch lookup: ${parts.join(" \xB7 ")}.`);
+    const nextIdx = this.queue.findIndex((f, i) => i >= this.queueIndex && !completed.has(f));
     if (nextIdx >= 0) {
       this.queueIndex = nextIdx;
       await this.loadFile(this.queue[this.queueIndex]);
@@ -1809,13 +1968,14 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     const bio = this.includeBio ? this.activeBio(c) : void 0;
     const hasWork = writes > 0 || Boolean(bio) || this.includeCitation;
     this.copyBtn.disabled = false;
-    this.applyBtn.textContent = this.inBatchMode() ? "Add and next" : "Add to note";
+    this.applyBtn.textContent = this.inBatchMode() ? "Add and continue" : "Add to note";
     this.applyBtn.disabled = !hasWork;
   }
   async copyCitation() {
     const c = this.selected();
     if (!c) return;
-    await navigator.clipboard.writeText(formatCitation(c));
+    const bio = this.includeBio ? this.activeBio(c) : void 0;
+    await navigator.clipboard.writeText(formatCitation(c, bio));
     new import_obsidian3.Notice("Citation copied.");
   }
   async applySelected() {
@@ -1825,7 +1985,7 @@ var ArchivoModal = class extends import_obsidian3.Modal {
     await this.plugin.commit(this.currentFile, c, {
       replace: this.replaceRoles,
       skip: this.skipRoles,
-      bioText: bio?.text,
+      chosenBio: bio,
       replaceBio: this.noteHasBio && this.includeBio,
       appendCitation: this.includeCitation
     });
@@ -1847,6 +2007,10 @@ var ArchivoModal = class extends import_obsidian3.Modal {
 };
 
 // src/main.ts
+function uniqueDirectMatch(candidates) {
+  const direct = candidates.filter((c) => c.evidence === "exact-id" || c.evidence === "wikipedia");
+  return direct.length === 1 ? direct[0] : void 0;
+}
 var ArchivoPlugin = class extends import_obsidian4.Plugin {
   settings = DEFAULT_SETTINGS;
   async onload() {
@@ -1927,30 +2091,40 @@ var ArchivoPlugin = class extends import_obsidian4.Plugin {
     const values = proposedValues(candidate, { linkMakers: this.settings.linkMakers });
     return planChanges(this.frontmatter(file), this.settings.mapping, values, replace, skip);
   }
+  /**
+   * Unattended bio insertion requires a unique direct identifier match (Wikidata ID,
+   * Wikipedia URL, ISBN or DOI) so Archivo never guesses on ambiguous names.
+   */
   async addBioOnly(file) {
     const content = await this.app.vault.cachedRead(file);
     if (hasAuthoredBio(content, this.settings.bioHeading)) {
       new import_obsidian4.Notice(`This note already has text under ${this.settings.bioHeading}. Use find facts and bio to replace it.`);
       return;
     }
+    const subject = this.subject(file);
+    if (!subject.wikidata && !subject.wikipediaTitle && !subject.isbn && !subject.doi) {
+      new import_obsidian4.Notice("No identifier found on this note. Opening Archivo to confirm the right subject\u2026");
+      this.openFind(file);
+      return;
+    }
     const loading = new import_obsidian4.Notice("Looking up bio\u2026", 0);
     try {
-      const subject = this.subject(file);
       const { candidates } = await findAll(fetchJson, subject.title, subject, {
         lang: this.settings.language,
         sources: this.settings.sources,
         isCustomQuery: false
       });
       loading.hide();
-      const best = candidates.find((c) => c.bios.length > 0);
-      if (!best || !best.bios[0]) {
-        new import_obsidian4.Notice("Archivo found no bio for this note.");
+      const direct = uniqueDirectMatch(candidates);
+      if (!direct || !direct.bios[0]) {
+        new import_obsidian4.Notice("No unique direct match with a bio found. Opening Archivo\u2026");
+        this.openFind(file);
         return;
       }
-      await this.commit(file, best, {
+      await this.commit(file, direct, {
         replace: /* @__PURE__ */ new Set(),
-        skip: /* @__PURE__ */ new Set(["wikidata", "born", "died", "year", "dateLabel", "nationality", "coordinates", "makers", "publisher", "heldIn", "isbn", "doi", "url"]),
-        bioText: best.bios[0].text,
+        skip: new Set(ROLES),
+        chosenBio: direct.bios[0],
         replaceBio: false,
         appendCitation: this.settings.appendCitation
       });
@@ -1975,18 +2149,18 @@ var ArchivoPlugin = class extends import_obsidian4.Plugin {
         isCustomQuery: false
       });
       loading.hide();
-      const best = candidates.find((c) => c.evidence === "exact-id" || c.evidence === "wikipedia");
+      const best = uniqueDirectMatch(candidates);
       if (!best) {
-        new import_obsidian4.Notice("No direct match found. Opening Archivo\u2026");
+        new import_obsidian4.Notice("No unique direct match found. Opening Archivo\u2026");
         this.openFind(file);
         return;
       }
       const content = await this.app.vault.cachedRead(file);
-      const bioText = this.settings.insertBio && !hasAuthoredBio(content, this.settings.bioHeading) ? best.bios[0]?.text : void 0;
+      const chosenBio = this.settings.insertBio && !hasAuthoredBio(content, this.settings.bioHeading) ? best.bios[0] : void 0;
       await this.commit(file, best, {
         replace: /* @__PURE__ */ new Set(),
         skip: /* @__PURE__ */ new Set(),
-        bioText,
+        chosenBio,
         replaceBio: false,
         appendCitation: this.settings.appendCitation
       });
@@ -1996,56 +2170,67 @@ var ArchivoPlugin = class extends import_obsidian4.Plugin {
       new import_obsidian4.Notice("Archivo could not reach its sources. Check your connection and try again.");
     }
   }
-  /** Silent exact-ID fill used by the batch queue's one-click exact-match action. */
+  /** Unattended exact-ID fill used by folder batch lookup. Returns honest status so failures remain in queue. */
   async quickFillSilent(file) {
     const subject = this.subject(file);
-    if (!subject.wikidata && !subject.wikipediaTitle && !subject.isbn && !subject.doi) return false;
+    if (!subject.wikidata && !subject.wikipediaTitle && !subject.isbn && !subject.doi) return "unresolved";
     try {
       const { candidates } = await findAll(fetchJson, subject.title, subject, {
         lang: this.settings.language,
         sources: this.settings.sources,
         isCustomQuery: false
       });
-      const best = candidates.find((c) => c.evidence === "exact-id" || c.evidence === "wikipedia");
-      if (!best) return false;
+      const best = uniqueDirectMatch(candidates);
+      if (!best) return "unresolved";
       const content = await this.app.vault.cachedRead(file);
-      const bioText = this.settings.insertBio && !hasAuthoredBio(content, this.settings.bioHeading) ? best.bios[0]?.text : void 0;
-      return await this.commit(file, best, {
-        replace: /* @__PURE__ */ new Set(),
-        skip: /* @__PURE__ */ new Set(),
-        bioText,
-        replaceBio: false,
-        appendCitation: this.settings.appendCitation
-      }, true);
+      const chosenBio = this.settings.insertBio && !hasAuthoredBio(content, this.settings.bioHeading) ? best.bios[0] : void 0;
+      const changed = await this.commit(
+        file,
+        best,
+        {
+          replace: /* @__PURE__ */ new Set(),
+          skip: /* @__PURE__ */ new Set(),
+          chosenBio,
+          replaceBio: false,
+          appendCitation: this.settings.appendCitation
+        },
+        true
+      );
+      return changed ? "updated" : "unchanged";
     } catch {
-      return false;
+      return "unresolved";
     }
   }
   async commit(file, candidate, opts, silent = false) {
     const changes = this.plan(file, candidate, opts.replace, opts.skip);
     const activeChanges = changes.filter((ch) => ch.action === "add" || ch.action === "replace");
-    const undo = { file, previous: {}, bodyBefore: "", bodyAfter: "" };
+    const undo = { file, applied: {}, bodyBefore: "", bodyAfter: "" };
+    let skippedProps = [];
     if (activeChanges.length > 0) {
       await this.app.fileManager.processFrontMatter(file, (fm) => {
-        undo.previous = applyChanges(fm, activeChanges);
+        const res = applyChanges(fm, activeChanges);
+        undo.applied = res.applied;
+        skippedProps = res.skipped;
       });
     }
+    const appliedCount = Object.keys(undo.applied).length;
     let bodyChanged = false;
     let bioAdded = false;
     let cited = false;
-    if (opts.bioText || opts.appendCitation) {
-      const citation = opts.appendCitation ? formatCitation(candidate) : "";
+    if (opts.chosenBio || opts.appendCitation) {
+      const citation = opts.appendCitation ? formatCitation(candidate, opts.chosenBio) : "";
+      const citeUrl = opts.chosenBio?.url ?? candidate.sourceUrl;
       await this.app.vault.process(file, (text) => {
         let next = text;
-        if (opts.bioText) {
-          const withBio = placeBio(next, opts.bioText, this.settings.bioHeading, opts.replaceBio === true);
+        if (opts.chosenBio) {
+          const withBio = placeBio(next, opts.chosenBio.text, this.settings.bioHeading, opts.replaceBio === true);
           if (withBio !== next) {
             next = withBio;
             bioAdded = true;
           }
         }
         if (citation) {
-          const withCite = placeCitation(next, citation, candidate.sourceUrl, this.settings.citationHeading);
+          const withCite = placeCitation(next, citation, citeUrl, this.settings.citationHeading);
           if (withCite !== next) {
             next = withCite;
             cited = true;
@@ -2059,20 +2244,21 @@ var ArchivoPlugin = class extends import_obsidian4.Plugin {
         return next;
       });
     }
-    const changed = activeChanges.length > 0 || bodyChanged;
+    const changed = appliedCount > 0 || bodyChanged;
     if (silent) return changed;
     if (!changed) {
-      new import_obsidian4.Notice("Nothing new to add.");
+      new import_obsidian4.Notice(
+        skippedProps.length > 0 ? `Nothing changed. Skipped ${skippedProps.join(", ")} because the note changed since preview.` : "Nothing new to add."
+      );
       return false;
     }
     const parts = [];
-    if (activeChanges.length > 0) {
-      parts.push(`${activeChanges.length} ${activeChanges.length === 1 ? "fact" : "facts"}`);
-    }
+    if (appliedCount > 0) parts.push(`${appliedCount} ${appliedCount === 1 ? "fact" : "facts"}`);
     if (bioAdded) parts.push("bio");
     if (cited) parts.push("citation");
+    const conflictNote = skippedProps.length > 0 ? ` Skipped changed ${skippedProps.join(", ")}.` : "";
     const frag = createFragment((f) => {
-      f.createSpan({ text: `Updated ${file.basename} (${parts.join(", ")}). ` });
+      f.createSpan({ text: `Updated ${file.basename} (${parts.join(", ")}).${conflictNote} ` });
       const btn = f.createEl("button", { text: "Undo", cls: "archivo-undo" });
       btn.addEventListener("click", () => void this.undo(undo));
     });
@@ -2080,17 +2266,48 @@ var ArchivoPlugin = class extends import_obsidian4.Plugin {
     return true;
   }
   async undo(u) {
-    const editor = this.editorFor(u.file);
-    if (u.bodyAfter && editor && editor.getValue() === u.bodyAfter) {
-      editor.setValue(u.bodyBefore);
-    } else if (u.bodyAfter) {
-      await this.app.vault.process(u.file, (text) => text === u.bodyAfter ? u.bodyBefore : text);
+    let bodyRestored = false;
+    let bodySkipped = false;
+    if (u.bodyAfter) {
+      const editor = this.editorFor(u.file);
+      if (editor) {
+        if (editor.getValue() === u.bodyAfter) {
+          editor.setValue(u.bodyBefore);
+          bodyRestored = true;
+        } else {
+          bodySkipped = true;
+        }
+      } else {
+        await this.app.vault.process(u.file, (text) => {
+          if (text === u.bodyAfter) {
+            bodyRestored = true;
+            return u.bodyBefore;
+          }
+          bodySkipped = true;
+          return text;
+        });
+      }
     }
-    if (Object.keys(u.previous).length > 0) {
+    let restoredProps = [];
+    let skippedProps = [];
+    if (Object.keys(u.applied).length > 0) {
       await this.app.fileManager.processFrontMatter(u.file, (fm) => {
-        restore(fm, u.previous);
+        const res = restore(fm, u.applied);
+        restoredProps = res.restored;
+        skippedProps = res.skipped;
       });
     }
-    new import_obsidian4.Notice("Undone.");
+    const anythingRestored = bodyRestored || restoredProps.length > 0;
+    const anythingSkipped = bodySkipped || skippedProps.length > 0;
+    if (!anythingRestored && anythingSkipped) {
+      new import_obsidian4.Notice("Nothing undone because the note changed after Archivo edited it.");
+    } else if (anythingSkipped) {
+      const reasons = [];
+      if (skippedProps.length > 0) reasons.push(`kept edited ${skippedProps.join(", ")}`);
+      if (bodySkipped) reasons.push("kept edited note body");
+      new import_obsidian4.Notice(`Partially undone (${reasons.join("; ")}).`);
+    } else {
+      new import_obsidian4.Notice("Undone.");
+    }
   }
 };

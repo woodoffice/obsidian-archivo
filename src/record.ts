@@ -1,4 +1,4 @@
-import type { FactCandidate } from './types.ts';
+import type { BioSnippet, FactCandidate } from './types.ts';
 
 export type Role =
   | 'wikidata'
@@ -47,6 +47,21 @@ export interface Change {
   action: 'add' | 'same' | 'keep' | 'replace' | 'skip';
 }
 
+export interface AppliedField {
+  previous: unknown;
+  written: FactValue;
+}
+
+export interface ApplyResult {
+  applied: Record<string, AppliedField>;
+  skipped: string[];
+}
+
+export interface RestoreResult {
+  restored: string[];
+  skipped: string[];
+}
+
 export function isEmpty(value: unknown): boolean {
   if (value === undefined || value === null) return true;
   if (typeof value === 'string') return value.trim() === '';
@@ -67,14 +82,17 @@ function normalizeComparable(value: unknown): string {
   return '';
 }
 
-export function valuesEqual(current: unknown, proposed: FactValue): boolean {
-  if (typeof proposed === 'number') return Number(current) === proposed && !isEmpty(current);
-  if (Array.isArray(proposed)) {
-    const curArr = Array.isArray(current) ? current : isEmpty(current) ? [] : [current];
-    if (curArr.length !== proposed.length) return false;
-    return proposed.every((item, i) => normalizeComparable(curArr[i]) === normalizeComparable(item));
+export function valuesEqual(a: unknown, b: unknown): boolean {
+  if (isEmpty(a) && isEmpty(b)) return true;
+  if (typeof b === 'number' && !isEmpty(a)) return Number(a) === b;
+  if (typeof a === 'number' && !isEmpty(b)) return Number(b) === a;
+  if (Array.isArray(b) || Array.isArray(a)) {
+    const arrA = Array.isArray(a) ? a : isEmpty(a) ? [] : [a];
+    const arrB = Array.isArray(b) ? b : isEmpty(b) ? [] : [b];
+    if (arrA.length !== arrB.length) return false;
+    return arrB.every((item, i) => normalizeComparable(arrA[i]) === normalizeComparable(item));
   }
-  return normalizeComparable(current) === normalizeComparable(proposed);
+  return normalizeComparable(a) === normalizeComparable(b);
 }
 
 export function formatFactValue(value: unknown): string {
@@ -155,23 +173,57 @@ function cloneValue<T>(v: T): T {
   return Array.isArray(v) ? ([...v] as unknown as T) : v;
 }
 
-export function applyChanges(fm: Record<string, unknown>, changes: Change[]): Record<string, unknown> {
-  const previous: Record<string, unknown> = {};
+/**
+ * Apply planned changes against the live frontmatter object.
+ * Verifies each target property still matches its reviewed state so edits made after
+ * previewing are never overwritten.
+ */
+export function applyChanges(fm: Record<string, unknown>, changes: Change[]): ApplyResult {
+  const applied: Record<string, AppliedField> = {};
+  const skipped: string[] = [];
+
   for (const ch of changes) {
     if (ch.action !== 'add' && ch.action !== 'replace') continue;
-    previous[ch.property] = Object.prototype.hasOwnProperty.call(fm, ch.property)
-      ? cloneValue(fm[ch.property])
-      : undefined;
+    const hasOwn = Object.prototype.hasOwnProperty.call(fm, ch.property);
+    const live = hasOwn ? fm[ch.property] : undefined;
+
+    if (ch.action === 'add' && !isEmpty(live)) {
+      if (!valuesEqual(live, ch.proposed)) skipped.push(ch.property);
+      continue;
+    }
+    if (ch.action === 'replace' && !valuesEqual(live, ch.current)) {
+      skipped.push(ch.property);
+      continue;
+    }
+
+    applied[ch.property] = {
+      previous: hasOwn ? cloneValue(live) : undefined,
+      written: cloneValue(ch.proposed),
+    };
     fm[ch.property] = cloneValue(ch.proposed);
   }
-  return previous;
+  return { applied, skipped };
 }
 
-export function restore(fm: Record<string, unknown>, previous: Record<string, unknown>): void {
-  for (const [key, value] of Object.entries(previous)) {
-    if (value === undefined) delete fm[key];
-    else fm[key] = cloneValue(value);
+/**
+ * Restore only properties whose live value still equals what Archivo wrote.
+ * Leaves any subsequent user edit intact and reports skipped keys.
+ */
+export function restore(fm: Record<string, unknown>, applied: Record<string, AppliedField>): RestoreResult {
+  const restored: string[] = [];
+  const skipped: string[] = [];
+
+  for (const [key, entry] of Object.entries(applied)) {
+    const live = Object.prototype.hasOwnProperty.call(fm, key) ? fm[key] : undefined;
+    if (!valuesEqual(live, entry.written)) {
+      skipped.push(key);
+      continue;
+    }
+    if (entry.previous === undefined) delete fm[key];
+    else fm[key] = cloneValue(entry.previous);
+    restored.push(key);
   }
+  return { restored, skipped };
 }
 
 const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
@@ -180,22 +232,93 @@ function stripHtmlComments(s: string): string {
   return s.replace(/<!--[\s\S]*?-->/g, '').trim();
 }
 
-function findSectionRange(text: string, heading: string): { headingEnd: number; sectionEnd: number; content: string } | null {
-  const clean = heading.trim() || 'About';
-  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`^(#{2,3})[ \\t]+${escaped}[ \\t]*$`, 'im');
-  const match = re.exec(text);
-  if (!match) return null;
-  const headingEnd = match.index + match[0].length;
-  const rest = text.slice(headingEnd);
-  const next = /\r?\n#{1,3}\s+/.exec(rest);
-  const sectionEnd = next ? headingEnd + next.index : text.length;
-  return { headingEnd, sectionEnd, content: text.slice(headingEnd, sectionEnd) };
+interface SectionRange {
+  headingEnd: number;
+  sectionEnd: number;
+  level: number;
+  content: string;
+}
+
+/**
+ * Locate a real Markdown heading (`##` or `###`) outside YAML frontmatter and fenced code blocks.
+ * A section ends at the next heading of equal or higher level (preserving nested subheadings).
+ */
+function findSectionRange(text: string, heading: string): SectionRange | null {
+  const target = (heading.trim() || 'About').toLowerCase();
+  const fmMatch = FRONTMATTER.exec(text);
+  const bodyOffset = fmMatch ? fmMatch[0].length : 0;
+
+  const lines = text.slice(bodyOffset).split(/\r?\n/);
+  // Track exact character start/end offsets for each line.
+  const offsets: { start: number; end: number; line: string }[] = [];
+  let cursor = bodyOffset;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const start = cursor;
+    const end = start + line.length;
+    offsets.push({ start, end, line });
+    const rest = text.slice(end);
+    const nl = rest.startsWith('\r\n') ? 2 : rest.startsWith('\n') ? 1 : 0;
+    cursor = end + nl;
+  }
+
+  let fenceChar = '';
+  let fenceLen = 0;
+  let foundLevel = 0;
+  let headingEnd = -1;
+
+  for (let i = 0; i < offsets.length; i++) {
+    const { start, end, line } = offsets[i];
+
+    // Track fenced code blocks (``` or ~~~)
+    const fence = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      const marker = fence[1];
+      if (!fenceChar) {
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*$/.test(line)) {
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      continue;
+    }
+    if (fenceChar) continue;
+
+    const h = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line);
+    if (!h) continue;
+    const level = h[1].length;
+    const title = h[2].trim().toLowerCase();
+
+    if (foundLevel > 0) {
+      if (level <= foundLevel) {
+        return {
+          headingEnd,
+          sectionEnd: start,
+          level: foundLevel,
+          content: text.slice(headingEnd, start),
+        };
+      }
+    } else if ((level === 2 || level === 3) && title === target) {
+      foundLevel = level;
+      headingEnd = end;
+    }
+  }
+
+  if (foundLevel > 0) {
+    return {
+      headingEnd,
+      sectionEnd: text.length,
+      level: foundLevel,
+      content: text.slice(headingEnd),
+    };
+  }
+  return null;
 }
 
 /**
  * Returns true when the note already carries authored prose under the bio heading
- * (or in the main note body when no heading exists yet).
+ * (or in the main note body outside code blocks when no heading exists yet).
  */
 export function hasAuthoredBio(text: string, heading = 'About'): boolean {
   const sec = findSectionRange(text, heading);
@@ -203,7 +326,6 @@ export function hasAuthoredBio(text: string, heading = 'About'): boolean {
 
   const fm = FRONTMATTER.exec(text);
   const body = text.slice(fm ? fm[0].length : 0);
-  // Ignore embedded bases, specimen embeds, and empty headings when judging whether prose exists.
   const proseOnly = stripHtmlComments(body)
     .replace(/^#{1,6}\s+.*$/gm, '')
     .replace(/^!?\[\[[^\]]+\]\]$/gm, '')
@@ -214,7 +336,7 @@ export function hasAuthoredBio(text: string, heading = 'About'): boolean {
 
 /**
  * Insert or replace a short bio under `## <heading>`.
- * When `replace` is false and the section already contains authored prose, leaves the note untouched.
+ * Preserves HTML comments inside an otherwise empty section and respects code blocks & nested subsections.
  */
 export function placeBio(
   text: string,
@@ -227,10 +349,20 @@ export function placeBio(
 
   const sec = findSectionRange(text, heading);
   if (sec) {
-    if (!replace && stripHtmlComments(sec.content).length > 0) return text;
+    const existingProse = stripHtmlComments(sec.content);
+    if (!replace && existingProse.length > 0) return text;
+
+    const preservedComments = !replace
+      ? (sec.content.match(/<!--[\s\S]*?-->/g) ?? []).map(c => c.trim()).filter(Boolean)
+      : [];
+
     const before = text.slice(0, sec.headingEnd);
     const after = text.slice(sec.sectionEnd).replace(/^\s*/, '');
-    return after ? `${before}\n\n${cleanBio}\n\n${after}` : `${before}\n\n${cleanBio}\n`;
+    const inner = preservedComments.length > 0
+      ? `${preservedComments.join('\n')}\n\n${cleanBio}`
+      : cleanBio;
+
+    return after ? `${before}\n\n${inner}\n\n${after}` : `${before}\n\n${inner}\n`;
   }
 
   if (!replace && hasAuthoredBio(text, heading)) return text;
@@ -244,7 +376,10 @@ export function placeBio(
   return head ? `${head}\n${block}\n\n${body}` : `${block}\n\n${body}`;
 }
 
-export function formatCitation(c: FactCandidate): string {
+/**
+ * Format a clean Markdown citation matching both the record and the chosen bio passage (if any).
+ */
+export function formatCitation(c: FactCandidate, chosenBio?: BioSnippet): string {
   const parts: string[] = [];
   if (c.makers?.length) {
     const authors = c.makers.length > 3 ? `${c.makers.slice(0, 3).join(', ')} et al.` : c.makers.join(', ');
@@ -270,25 +405,48 @@ export function formatCitation(c: FactCandidate): string {
   if (c.isbn) parts.push(`ISBN ${c.isbn}.`);
   if (c.doi) parts.push(`DOI: ${c.doi}.`);
 
-  const linkLabel = c.source === 'wikidata' && c.wikidata ? `Wikidata ${c.wikidata}` : c.sourceLabel;
-  const links: string[] = [`[${linkLabel}](${c.sourceUrl})`];
-  if (c.secondaryUrl && c.secondaryLabel && c.secondaryUrl !== c.sourceUrl) {
-    links.push(`[${c.secondaryLabel}](${c.secondaryUrl})`);
-  } else if (c.wikipediaUrl && c.wikipediaUrl !== c.sourceUrl) {
-    links.push(`[Wikipedia](${c.wikipediaUrl})`);
-  }
-  parts.push(links.join(' · '));
+  const linkEntries: { label: string; url: string }[] = [];
+  const addLink = (label: string, url: string | undefined): void => {
+    if (!url || linkEntries.some(e => e.url === url)) return;
+    linkEntries.push({ label, url });
+  };
 
+  // Primary source record
+  const primaryLabel = c.source === 'wikidata' && c.wikidata ? `Wikidata ${c.wikidata}` : c.sourceLabel;
+  addLink(primaryLabel, c.sourceUrl);
+
+  // Always include the source of the chosen passage when one was selected
+  if (chosenBio?.url) {
+    addLink(chosenBio.label, chosenBio.url);
+  } else if (c.secondaryUrl && c.secondaryLabel) {
+    addLink(c.secondaryLabel, c.secondaryUrl);
+  } else if (c.wikipediaUrl) {
+    addLink('Wikipedia', c.wikipediaUrl);
+  }
+
+  parts.push(linkEntries.map(e => `[${e.label}](${e.url})`).join(' · '));
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
+function sectionContainsLink(sectionContent: string, citation: string, url: string): boolean {
+  if (sectionContent.includes(citation)) return true;
+  if (!url) return false;
+  const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Match complete Markdown link target `](url)` or standalone URL token inside Sources only.
+  return new RegExp(`\\]\\(${escaped}\\)|(?:^|[\\s<(])${escaped}(?:$|[\\s>),.;])`).test(sectionContent);
+}
+
+/**
+ * Append a citation bullet under `## <heading>`.
+ * Deduplicates strictly within the Sources section so a frontmatter `url` property never suppresses it.
+ */
 export function placeCitation(text: string, citation: string, sourceUrl: string, heading = 'Sources'): string {
   if (!citation.trim()) return text;
-  if (text.includes(citation) || (sourceUrl && text.includes(sourceUrl))) return text;
 
   const bullet = `- ${citation}`;
   const sec = findSectionRange(text, heading);
   if (sec) {
+    if (sectionContainsLink(sec.content, citation, sourceUrl)) return text;
     const before = text.slice(0, sec.sectionEnd).replace(/\s*$/, '');
     const after = text.slice(sec.sectionEnd).replace(/^\s*/, '');
     return after ? `${before}\n${bullet}\n\n${after}` : `${before}\n${bullet}\n`;

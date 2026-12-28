@@ -148,9 +148,6 @@ export class ArchivoModal extends Modal {
         if (this.candidates.length <= 1) return;
         event.preventDefault();
         this.selectIndex(Math.max(0, this.selectedIndex - 1));
-      } else if (event.key === 'Tab' && this.inBatchMode()) {
-        event.preventDefault();
-        void this.advanceQueue();
       } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         void this.applySelected();
@@ -200,19 +197,19 @@ export class ArchivoModal extends Modal {
     this.batchProgressEl.textContent = `${this.queueIndex + 1} of ${this.queue.length}`;
     this.batchPathEl.textContent = this.currentFile.path.replace(/\.md$/i, '');
 
-    const exactRemaining = this.remainingExactFiles();
-    if (exactRemaining.length > 0) {
+    const withIds = this.remainingFilesWithIdentifiers();
+    if (withIds.length > 0) {
       this.batchAutoBtn.hidden = false;
       this.batchAutoBtn.disabled = this.busyAuto;
       this.batchAutoBtn.textContent = this.busyAuto
-        ? 'Filling exact matches…'
-        : `Auto-fill ${exactRemaining.length} exact ${exactRemaining.length === 1 ? 'match' : 'matches'}`;
+        ? 'Looking up notes…'
+        : `Look up ${withIds.length} ${withIds.length === 1 ? 'note' : 'notes'} with identifiers`;
     } else {
       this.batchAutoBtn.hidden = true;
     }
   }
 
-  private remainingExactFiles(): TFile[] {
+  private remainingFilesWithIdentifiers(): TFile[] {
     return this.queue.slice(this.queueIndex).filter(file => {
       const s = this.plugin.subject(file);
       return Boolean(s.wikidata || s.wikipediaTitle || s.isbn || s.doi);
@@ -221,22 +218,40 @@ export class ArchivoModal extends Modal {
 
   private async runBatchAutoFill(): Promise<void> {
     if (this.busyAuto) return;
-    const targets = this.remainingExactFiles();
+    const targets = this.remainingFilesWithIdentifiers();
     if (targets.length === 0) return;
 
     this.busyAuto = true;
     this.renderBatchStrip();
+
+    const completed = new Set<TFile>();
     let updated = 0;
+    let unchanged = 0;
+    let unresolved = 0;
 
     for (const file of targets) {
-      const ok = await this.plugin.quickFillSilent(file);
-      if (ok) updated++;
+      const outcome = await this.plugin.quickFillSilent(file);
+      if (outcome === 'updated') {
+        updated++;
+        completed.add(file);
+      } else if (outcome === 'unchanged') {
+        unchanged++;
+        completed.add(file);
+      } else {
+        unresolved++;
+      }
     }
 
     this.busyAuto = false;
-    new Notice(updated > 0 ? `Archivo filled ${updated} exact-match ${updated === 1 ? 'note' : 'notes'}.` : 'No empty fields left on exact-match notes.');
 
-    const nextIdx = this.queue.findIndex((f, i) => i >= this.queueIndex && !targets.includes(f));
+    const parts: string[] = [];
+    if (updated > 0) parts.push(`updated ${updated}`);
+    if (unchanged > 0) parts.push(`${unchanged} unchanged`);
+    if (unresolved > 0) parts.push(`${unresolved} need review`);
+    new Notice(`Batch lookup: ${parts.join(' · ')}.`);
+
+    // Remove only completed files from the remaining queue; keep unresolved files for manual review.
+    const nextIdx = this.queue.findIndex((f, i) => i >= this.queueIndex && !completed.has(f));
     if (nextIdx >= 0) {
       this.queueIndex = nextIdx;
       await this.loadFile(this.queue[this.queueIndex]);
@@ -549,14 +564,15 @@ export class ArchivoModal extends Modal {
     const hasWork = writes > 0 || Boolean(bio) || this.includeCitation;
 
     this.copyBtn.disabled = false;
-    this.applyBtn.textContent = this.inBatchMode() ? 'Add and next' : 'Add to note';
+    this.applyBtn.textContent = this.inBatchMode() ? 'Add and continue' : 'Add to note';
     this.applyBtn.disabled = !hasWork;
   }
 
   private async copyCitation(): Promise<void> {
     const c = this.selected();
     if (!c) return;
-    await navigator.clipboard.writeText(formatCitation(c));
+    const bio = this.includeBio ? this.activeBio(c) : undefined;
+    await navigator.clipboard.writeText(formatCitation(c, bio));
     new Notice('Citation copied.');
   }
 
@@ -567,7 +583,7 @@ export class ArchivoModal extends Modal {
     await this.plugin.commit(this.currentFile, c, {
       replace: this.replaceRoles,
       skip: this.skipRoles,
-      bioText: bio?.text,
+      chosenBio: bio,
       replaceBio: this.noteHasBio && this.includeBio,
       appendCitation: this.includeCitation,
     });

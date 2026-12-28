@@ -39,8 +39,8 @@ export class ArchivoSettingTab extends PluginSettingTab {
         heading: 'Bio and citations',
         items: [
           {
-            name: 'Propose bio when empty',
-            desc: 'Pre-select adding a short bio from Getty, Wikipedia or museum catalogues when the note has no body text.',
+            name: 'Include a bio by default',
+            desc: 'Select the bio when the note has room for one under About.',
             control: { type: 'toggle', key: 'insertBio' },
           },
           {
@@ -61,7 +61,7 @@ export class ArchivoSettingTab extends PluginSettingTab {
             visible: () => s().appendCitation,
           },
           {
-            name: 'Link makers as wikilinks',
+            name: 'Link makers to notes',
             desc: 'Format author and maker names as [[name]] links instead of plain text.',
             control: { type: 'toggle', key: 'linkMakers' },
           },

@@ -1,10 +1,14 @@
 # Archivo release
 
-Archivo pulls verified dates, coordinates, short bios and citations into Obsidian notes from Wikidata, Getty ULAN and TGN, Wikipedia, The Met, the Art Institute of Chicago, Open Library and Crossref. The plugin source is MIT licensed.
+Archivo looks up dates, makers, places, short bios and citations from Wikidata, Getty ULAN and TGN, Wikipedia, The Met, the Art Institute of Chicago, Open Library and Crossref. The plugin source is MIT licensed.
 
-## Compatibility
+## Compatibility and network behaviour
 
-The plugin ID is `archivo`. It targets Obsidian 1.15.0 and later on desktop and mobile (`isDesktopOnly: false`) and uses Obsidian’s `requestUrl` API for all network requests.
+The plugin ID is `archivo`. It targets Obsidian 1.15.0 and later on desktop and mobile (`isDesktopOnly: false`).
+
+- API lookups run through Obsidian’s `requestUrl` to enabled public endpoints (`wikidata.org`, `wikipedia.org`, `vocab.getty.edu`, `api.artic.edu`, `collectionapi.metmuseum.org`, `openlibrary.org`, `api.crossref.org`).
+- Typing in the search field triggers a debounced lookup after 320 ms.
+- Preview thumbnails in the search sheet load directly via `<img>` from `upload.wikimedia.org`, `www.artic.edu`, and `images.metmuseum.org` only when a result provides an HTTPS thumbnail URL.
 
 ## Release verification
 

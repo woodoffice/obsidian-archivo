@@ -65,7 +65,7 @@ export const SOURCE_IDS: readonly SourceId[] = ['wikidata', 'getty', 'museums', 
 
 export const SOURCE_INFO: Record<SourceId, SourceInfo> = {
   wikidata: { name: 'Wikidata and Wikipedia', desc: 'People, places, works, dates, coordinates, lead bios and QIDs.' },
-  getty: { name: 'Getty ULAN and TGN', desc: 'Authoritative artist and historical place bios linked through Wikidata.' },
+  getty: { name: 'Getty ULAN and TGN', desc: 'Artist and place records linked from Wikidata.' },
   museums: { name: 'Museums (The Met and Art Institute of Chicago)', desc: 'Artwork dates, makers, holding institutions and catalogue notes.' },
   openlibrary: { name: 'Open Library', desc: 'Books, authors, publishers, publication years and ISBNs.' },
   crossref: { name: 'Crossref', desc: 'Articles, essays, books, publishers and DOIs.' },

@@ -1,79 +1,57 @@
 # Archivo
 
-Every note, sourced.
+*Who made it, and when?*
 
-Archivo finds verified facts, short biographies and citations for the note you are in—and records them cleanly beside their sources.
+Archivo looks up people, places, artworks, books and articles. Choose which details to add to your note and copy a citation for later.
 
-Facts are easy to look up. Keeping dates, coordinates, attributions and citations accurate across hundreds of notes without overwriting what you have already written is harder. Archivo brings a quiet museum-record slip into Obsidian so you can confirm the subject, see what will change, and keep the source with the note.
-
-I built it for Atlas, my personal study of art, design and history.
+I built Archivo for Atlas, my personal study of art, design and history. A note might start with the title of a print. I want to know who made it, when it was printed and which museum holds the copy I’m looking at.
 
 By WOOD OFFICE.
 
-## Use
+## Look up a note
 
-1. Open a note.
-2. Run **Archivo: Find facts and bio for this note** to read the record’s bio, review proposed properties side by side against your note, and choose what to add.
-3. Run **Archivo: Quick fill empty facts for this note** when a note already carries a Wikidata ID, Wikipedia link, ISBN or DOI to fill only empty fields with no picker.
-4. Run **Archivo: Review incomplete notes in this folder** to step through stub notes in the same sheet (`⌘↵` to add and advance, `Tab` to skip, or auto-fill exact matches in one click).
-5. Assign shortcuts in **Settings → Hotkeys**. None are assigned by default.
+1. Open a note and run **Archivo: Find facts and bio for this note**.
+2. Check the result against your subject. If you have the wrong one, try a different name, a Wikidata ID, an ISBN or a DOI.
+3. Choose the properties you want. Select **Replace** to change a filled property. You can also include a short passage from a source or add a citation.
+4. Choose **Add to note**. To take just the reference, choose **Copy citation**.
 
-Every write shows an immediate **Undo** button in the notice.
+For a print, check the date on the museum’s own page. Two impressions of the same work can have different catalogue records.
 
-## Find
+## Other commands
 
-Archivo starts with what your note already knows: its Wikidata item, its Wikipedia article, its ISBN or DOI, its maker or author, and its title.
-
-Results come in order of evidence: exact identifier matches first, then Wikipedia links, then searches across reference sources:
-
-- **Wikidata and Wikipedia** — people, places, artworks, dates, WGS84 coordinates, QIDs and lead summaries.
-- **Getty ULAN and TGN** — authoritative artist and historical place biographies linked through Wikidata.
-- **The Met and Art Institute of Chicago** — artwork dates, makers, holding institutions and catalogue notes.
-- **Open Library and Crossref** — books, articles, publishers, publication years, ISBNs and DOIs.
-
-No accounts, subscriptions or API keys are required.
-
-## Keep
-
-Archivo puts the record’s prose first so you can confirm you have the right person, place or work before touching frontmatter.
-
-- **Never overwrites silently.** Empty fields are proposed; filled fields that already match are left alone; filled fields that differ stay untouched unless you explicitly tick them to replace.
-- **Preserves your writing.** Short bios are proposed under `## About` only when the section is empty. Existing prose stays untouched unless you explicitly choose to replace it.
-- **Respects what a record is.** Coordinates are proposed only for places, sites and institutions—never invented for people, books or articles.
-- **Keeps provenance and licences visible.** Every bio displays its source and licence (`ODC-By` for Getty, `CC BY-SA 4.0` for Wikipedia, `CC0 metadata` for museums), and citations append cleanly under `## Sources` without duplicating an existing source URL.
-
-Check the source licence before publishing or republishing third-party biographical text.
-
-## Archivo, Publico, Lasso and Maps
-
-The plugins work independently, but feed one another through plain frontmatter:
-
-- **Archivo** fills verified dates, coordinates, Wikidata IDs, bios and citations.
-- **Publico** uses the Wikidata ID to lock onto museum portraits and artwork images with full rights provenance.
-- **Lasso** plots `born`, `died`, `year` and `date label` on timelines and lifespans in Bases.
-- **Maps** plots `coordinates`.
+- **Quick fill empty facts for this note** looks for a Wikidata ID, Wikipedia link, ISBN or DOI in the note’s properties. With a unique direct match it can add empty properties, text and a citation without a preview. Otherwise it opens the search window.
+- **Add bio for this note** requires a unique direct match from a Wikidata ID, Wikipedia link, ISBN or DOI before inserting text under **About**. If there is no unique direct match, it opens the search window so you can confirm the subject.
+- **Review incomplete notes in this folder** lists notes in the current folder that lack a Wikidata ID or text. Review them one at a time or look up notes with identifiers automatically. Automatic folder fills have no batch Undo.
 
 ## Settings
 
-**Preset.** Start with **Generic** or **Atlas** and adapt property names to your vault. Atlas formats `makers` as `[[wikilinks]]`, uses `date label` and `held in`, and places bios under `## About` and citations under `## Sources`.
+Start with **Generic** or choose **Atlas** for property names such as `makers`, `date label` and `held in`. You can rename properties, turn them off or link makers to notes in your vault.
 
-**Sources.** Switch Wikidata and Wikipedia, Getty ULAN and TGN, Museums (The Met and Art Institute of Chicago), Open Library and Crossref on or off independently, and set your preferred Wikidata/Wikipedia language.
+Short passages go under **About** and references under **Sources**. You can change both headings and decide whether to include text and citations by default.
 
-**Bio and citations.** Choose whether to propose bios and citations by default, set their headings, and choose whether makers are linked as wikilinks.
+## Sources and privacy
 
-**Properties.** Enable, disable or rename any mapped property.
+Archivo needs an internet connection to look up records. Opening a search starts a lookup. Pausing as you type starts another (after 320 ms). Folder commands can look up several notes in succession.
 
-## Privacy
+Depending on the lookup, Archivo sends the note’s filename without its extension, the first maker or author, an identifier, a Wikipedia article title and language, or your search terms to enabled services. A single lookup may contact several services. Preview thumbnails load directly in the search window from Wikimedia (`upload.wikimedia.org`) and museum image servers (`artic.edu`, `images.metmuseum.org`).
 
-Archivo sends only what it needs to the sources you have switched on: the note’s title, its first maker, an identifier already in its properties (`wikidata`, Wikipedia link, `isbn` or `doi`), or what you type in the search field. Nothing else leaves your vault. No accounts, telemetry or third-party analytics.
+- **Wikidata and Wikipedia** (`wikidata.org`, `wikipedia.org`) supply dates, coordinates, identifiers and introductory text.
+- **Getty** (`vocab.getty.edu`) supplies records for artists and places through links in Wikidata. Both sources must be enabled.
+- **The Met and the Art Institute of Chicago** (`collectionapi.metmuseum.org`, `api.artic.edu`) supply artwork records.
+- **Open Library** (`openlibrary.org`) supplies book and edition records.
+- **Crossref** (`api.crossref.org`) supplies publication details and DOIs.
+
+Choose your sources and preferred language in settings. Archivo does not send the body of your note or collect usage statistics. No account or API key is required.
+
+Before publishing a passage, check the original record for its credit and licence. Descriptive text can carry different terms from structured catalogue metadata (for example, Art Institute of Chicago descriptions are CC BY 4.0 and Wikipedia text is CC BY-SA 4.0).
 
 ## Install
 
-Archivo requires Obsidian 1.15.0 or later on desktop and mobile. For manual installation, place `main.js`, `manifest.json` and `styles.css` from the [GitHub release](https://github.com/woodoffice/obsidian-archivo/releases) in `.obsidian/plugins/archivo/`, then enable **Archivo** in Community plugins.
+Requires Obsidian 1.15.0 or later. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/woodoffice/obsidian-archivo/releases/latest). Place them in `.obsidian/plugins/archivo/` in your vault and enable **Archivo** in Community plugins.
 
 ## Support
 
-Found a bug or something that doesn’t feel quite right? Please [open an issue on GitHub](https://github.com/woodoffice/obsidian-archivo/issues).
+[Report a problem on GitHub](https://github.com/woodoffice/obsidian-archivo/issues). If a result looks wrong, include the public record you expected to find.
 
 ## Development
 
@@ -84,10 +62,8 @@ npm run verify:reproducible
 npm run fixture
 ```
 
-`npm run fixture` builds a disposable review vault in `.review/Archivo Review/`.
+The fixture command builds a disposable vault in `.review/Archivo Review/`.
 
 ## Licence
 
-MIT.
-
-Made by WOOD OFFICE. Order makes room for wonder.
+[MIT](LICENSE)

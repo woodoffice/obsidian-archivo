@@ -3,7 +3,7 @@
   "name": "Archivo",
   "version": "0.1.0",
   "minAppVersion": "1.15.0",
-  "description": "Find verified dates, coordinates, short bios and citations from Wikidata, Getty, museums, Open Library and Crossref, and record them with their sources.",
+  "description": "Look up dates, makers and places, then add details and citations to your notes.",
   "author": "WOOD OFFICE",
   "authorUrl": "https://woodoffice.co",
   "isDesktopOnly": false

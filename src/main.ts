@@ -11,28 +11,37 @@ import {
   planChanges,
   proposedValues,
   restore,
+  ROLES,
+  type AppliedField,
   type Change,
   type Role,
 } from './record.ts';
 import { ArchivoSettingTab } from './settings-tab.ts';
 import { DEFAULT_SETTINGS, normalizeSettings, type ArchivoSettings } from './settings.ts';
 import { subjectFrom } from './subject.ts';
-import type { FactCandidate, Subject } from './types.ts';
+import type { BioSnippet, FactCandidate, Subject } from './types.ts';
 import { ArchivoModal } from './ui/archivo-modal.ts';
 
 export interface CommitOptions {
   replace: ReadonlySet<Role>;
   skip: ReadonlySet<Role>;
-  bioText?: string;
+  chosenBio?: BioSnippet;
   replaceBio?: boolean;
   appendCitation: boolean;
 }
 
+export type BatchLookupOutcome = 'updated' | 'unchanged' | 'unresolved';
+
 interface UndoRecord {
   file: TFile;
-  previous: Record<string, unknown>;
+  applied: Record<string, AppliedField>;
   bodyBefore: string;
   bodyAfter: string;
+}
+
+function uniqueDirectMatch(candidates: FactCandidate[]): FactCandidate | undefined {
+  const direct = candidates.filter(c => c.evidence === 'exact-id' || c.evidence === 'wikipedia');
+  return direct.length === 1 ? direct[0] : undefined;
 }
 
 export default class ArchivoPlugin extends Plugin {
@@ -142,30 +151,43 @@ export default class ArchivoPlugin extends Plugin {
     return planChanges(this.frontmatter(file), this.settings.mapping, values, replace, skip);
   }
 
+  /**
+   * Unattended bio insertion requires a unique direct identifier match (Wikidata ID,
+   * Wikipedia URL, ISBN or DOI) so Archivo never guesses on ambiguous names.
+   */
   async addBioOnly(file: TFile): Promise<void> {
     const content = await this.app.vault.cachedRead(file);
     if (hasAuthoredBio(content, this.settings.bioHeading)) {
       new Notice(`This note already has text under ${this.settings.bioHeading}. Use find facts and bio to replace it.`);
       return;
     }
+    const subject = this.subject(file);
+    if (!subject.wikidata && !subject.wikipediaTitle && !subject.isbn && !subject.doi) {
+      new Notice('No identifier found on this note. Opening Archivo to confirm the right subject…');
+      this.openFind(file);
+      return;
+    }
+
     const loading = new Notice('Looking up bio…', 0);
     try {
-      const subject = this.subject(file);
       const { candidates } = await findAll(fetchJson, subject.title, subject, {
         lang: this.settings.language,
         sources: this.settings.sources,
         isCustomQuery: false,
       });
       loading.hide();
-      const best = candidates.find(c => c.bios.length > 0);
-      if (!best || !best.bios[0]) {
-        new Notice('Archivo found no bio for this note.');
+
+      const direct = uniqueDirectMatch(candidates);
+      if (!direct || !direct.bios[0]) {
+        new Notice('No unique direct match with a bio found. Opening Archivo…');
+        this.openFind(file);
         return;
       }
-      await this.commit(file, best, {
+
+      await this.commit(file, direct, {
         replace: new Set(),
-        skip: new Set(['wikidata', 'born', 'died', 'year', 'dateLabel', 'nationality', 'coordinates', 'makers', 'publisher', 'heldIn', 'isbn', 'doi', 'url']),
-        bioText: best.bios[0].text,
+        skip: new Set(ROLES),
+        chosenBio: direct.bios[0],
         replaceBio: false,
         appendCitation: this.settings.appendCitation,
       });
@@ -193,22 +215,22 @@ export default class ArchivoPlugin extends Plugin {
       });
       loading.hide();
 
-      const best = candidates.find(c => c.evidence === 'exact-id' || c.evidence === 'wikipedia');
+      const best = uniqueDirectMatch(candidates);
       if (!best) {
-        new Notice('No direct match found. Opening Archivo…');
+        new Notice('No unique direct match found. Opening Archivo…');
         this.openFind(file);
         return;
       }
 
       const content = await this.app.vault.cachedRead(file);
-      const bioText = this.settings.insertBio && !hasAuthoredBio(content, this.settings.bioHeading)
-        ? best.bios[0]?.text
+      const chosenBio = this.settings.insertBio && !hasAuthoredBio(content, this.settings.bioHeading)
+        ? best.bios[0]
         : undefined;
 
       await this.commit(file, best, {
         replace: new Set(),
         skip: new Set(),
-        bioText,
+        chosenBio,
         replaceBio: false,
         appendCitation: this.settings.appendCitation,
       });
@@ -219,64 +241,75 @@ export default class ArchivoPlugin extends Plugin {
     }
   }
 
-  /** Silent exact-ID fill used by the batch queue's one-click exact-match action. */
-  async quickFillSilent(file: TFile): Promise<boolean> {
+  /** Unattended exact-ID fill used by folder batch lookup. Returns honest status so failures remain in queue. */
+  async quickFillSilent(file: TFile): Promise<BatchLookupOutcome> {
     const subject = this.subject(file);
-    if (!subject.wikidata && !subject.wikipediaTitle && !subject.isbn && !subject.doi) return false;
+    if (!subject.wikidata && !subject.wikipediaTitle && !subject.isbn && !subject.doi) return 'unresolved';
     try {
       const { candidates } = await findAll(fetchJson, subject.title, subject, {
         lang: this.settings.language,
         sources: this.settings.sources,
         isCustomQuery: false,
       });
-      const best = candidates.find(c => c.evidence === 'exact-id' || c.evidence === 'wikipedia');
-      if (!best) return false;
+      const best = uniqueDirectMatch(candidates);
+      if (!best) return 'unresolved';
 
       const content = await this.app.vault.cachedRead(file);
-      const bioText = this.settings.insertBio && !hasAuthoredBio(content, this.settings.bioHeading)
-        ? best.bios[0]?.text
+      const chosenBio = this.settings.insertBio && !hasAuthoredBio(content, this.settings.bioHeading)
+        ? best.bios[0]
         : undefined;
 
-      return await this.commit(file, best, {
-        replace: new Set(),
-        skip: new Set(),
-        bioText,
-        replaceBio: false,
-        appendCitation: this.settings.appendCitation,
-      }, true);
+      const changed = await this.commit(
+        file,
+        best,
+        {
+          replace: new Set(),
+          skip: new Set(),
+          chosenBio,
+          replaceBio: false,
+          appendCitation: this.settings.appendCitation,
+        },
+        true,
+      );
+      return changed ? 'updated' : 'unchanged';
     } catch {
-      return false;
+      return 'unresolved';
     }
   }
 
   async commit(file: TFile, candidate: FactCandidate, opts: CommitOptions, silent = false): Promise<boolean> {
     const changes = this.plan(file, candidate, opts.replace, opts.skip);
     const activeChanges = changes.filter(ch => ch.action === 'add' || ch.action === 'replace');
-    const undo: UndoRecord = { file, previous: {}, bodyBefore: '', bodyAfter: '' };
+    const undo: UndoRecord = { file, applied: {}, bodyBefore: '', bodyAfter: '' };
+    let skippedProps: string[] = [];
 
     if (activeChanges.length > 0) {
       await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-        undo.previous = applyChanges(fm, activeChanges);
+        const res = applyChanges(fm, activeChanges);
+        undo.applied = res.applied;
+        skippedProps = res.skipped;
       });
     }
 
+    const appliedCount = Object.keys(undo.applied).length;
     let bodyChanged = false;
     let bioAdded = false;
     let cited = false;
 
-    if (opts.bioText || opts.appendCitation) {
-      const citation = opts.appendCitation ? formatCitation(candidate) : '';
+    if (opts.chosenBio || opts.appendCitation) {
+      const citation = opts.appendCitation ? formatCitation(candidate, opts.chosenBio) : '';
+      const citeUrl = opts.chosenBio?.url ?? candidate.sourceUrl;
       await this.app.vault.process(file, text => {
         let next = text;
-        if (opts.bioText) {
-          const withBio = placeBio(next, opts.bioText, this.settings.bioHeading, opts.replaceBio === true);
+        if (opts.chosenBio) {
+          const withBio = placeBio(next, opts.chosenBio.text, this.settings.bioHeading, opts.replaceBio === true);
           if (withBio !== next) {
             next = withBio;
             bioAdded = true;
           }
         }
         if (citation) {
-          const withCite = placeCitation(next, citation, candidate.sourceUrl, this.settings.citationHeading);
+          const withCite = placeCitation(next, citation, citeUrl, this.settings.citationHeading);
           if (withCite !== next) {
             next = withCite;
             cited = true;
@@ -291,23 +324,26 @@ export default class ArchivoPlugin extends Plugin {
       });
     }
 
-    const changed = activeChanges.length > 0 || bodyChanged;
+    const changed = appliedCount > 0 || bodyChanged;
     if (silent) return changed;
 
     if (!changed) {
-      new Notice('Nothing new to add.');
+      new Notice(
+        skippedProps.length > 0
+          ? `Nothing changed. Skipped ${skippedProps.join(', ')} because the note changed since preview.`
+          : 'Nothing new to add.',
+      );
       return false;
     }
 
     const parts: string[] = [];
-    if (activeChanges.length > 0) {
-      parts.push(`${activeChanges.length} ${activeChanges.length === 1 ? 'fact' : 'facts'}`);
-    }
+    if (appliedCount > 0) parts.push(`${appliedCount} ${appliedCount === 1 ? 'fact' : 'facts'}`);
     if (bioAdded) parts.push('bio');
     if (cited) parts.push('citation');
+    const conflictNote = skippedProps.length > 0 ? ` Skipped changed ${skippedProps.join(', ')}.` : '';
 
     const frag = createFragment(f => {
-      f.createSpan({ text: `Updated ${file.basename} (${parts.join(', ')}). ` });
+      f.createSpan({ text: `Updated ${file.basename} (${parts.join(', ')}).${conflictNote} ` });
       const btn = f.createEl('button', { text: 'Undo', cls: 'archivo-undo' });
       btn.addEventListener('click', () => void this.undo(undo));
     });
@@ -316,17 +352,52 @@ export default class ArchivoPlugin extends Plugin {
   }
 
   private async undo(u: UndoRecord): Promise<void> {
-    const editor = this.editorFor(u.file);
-    if (u.bodyAfter && editor && editor.getValue() === u.bodyAfter) {
-      editor.setValue(u.bodyBefore);
-    } else if (u.bodyAfter) {
-      await this.app.vault.process(u.file, text => (text === u.bodyAfter ? u.bodyBefore : text));
+    let bodyRestored = false;
+    let bodySkipped = false;
+
+    if (u.bodyAfter) {
+      const editor = this.editorFor(u.file);
+      if (editor) {
+        if (editor.getValue() === u.bodyAfter) {
+          editor.setValue(u.bodyBefore);
+          bodyRestored = true;
+        } else {
+          bodySkipped = true;
+        }
+      } else {
+        await this.app.vault.process(u.file, text => {
+          if (text === u.bodyAfter) {
+            bodyRestored = true;
+            return u.bodyBefore;
+          }
+          bodySkipped = true;
+          return text;
+        });
+      }
     }
-    if (Object.keys(u.previous).length > 0) {
+
+    let restoredProps: string[] = [];
+    let skippedProps: string[] = [];
+    if (Object.keys(u.applied).length > 0) {
       await this.app.fileManager.processFrontMatter(u.file, (fm: Record<string, unknown>) => {
-        restore(fm, u.previous);
+        const res = restore(fm, u.applied);
+        restoredProps = res.restored;
+        skippedProps = res.skipped;
       });
     }
-    new Notice('Undone.');
+
+    const anythingRestored = bodyRestored || restoredProps.length > 0;
+    const anythingSkipped = bodySkipped || skippedProps.length > 0;
+
+    if (!anythingRestored && anythingSkipped) {
+      new Notice('Nothing undone because the note changed after Archivo edited it.');
+    } else if (anythingSkipped) {
+      const reasons: string[] = [];
+      if (skippedProps.length > 0) reasons.push(`kept edited ${skippedProps.join(', ')}`);
+      if (bodySkipped) reasons.push('kept edited note body');
+      new Notice(`Partially undone (${reasons.join('; ')}).`);
+    } else {
+      new Notice('Undone.');
+    }
   }
 }

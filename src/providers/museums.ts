@@ -36,8 +36,9 @@ async function searchArtInstitute(fetcher: Fetcher, query: string): Promise<Fact
       : undefined;
     const dateLabel = typeof rec.date_display === 'string' ? rec.date_display.trim() : undefined;
     const medium = typeof rec.medium_display === 'string' ? rec.medium_display.trim() : '';
-    const rawDesc = typeof rec.short_description === 'string' && rec.short_description.trim()
-      ? rec.short_description
+    const hasShort = typeof rec.short_description === 'string' && rec.short_description.trim().length > 0;
+    const rawDesc = hasShort
+      ? (rec.short_description as string)
       : typeof rec.description === 'string'
         ? rec.description
         : '';
@@ -46,11 +47,12 @@ async function searchArtInstitute(fetcher: Fetcher, query: string): Promise<Fact
     const imageId = typeof rec.image_id === 'string' && rec.image_id.trim() ? rec.image_id.trim() : '';
     const thumbnail = imageId ? `https://www.artic.edu/iiif/2/${encodeURIComponent(imageId)}/full/200,/0/default.jpg` : undefined;
 
+    // Per api.artic.edu/docs, descriptive text fields are licensed CC BY 4.0 (while structured metadata is CC0).
     const bios: BioSnippet[] = noteText
       ? [{
-          id: 'artic',
+          id: hasShort ? 'artic-short' : 'artic-description',
           label: 'Art Institute of Chicago',
-          licence: 'CC0 metadata · credit AIC',
+          licence: 'CC BY 4.0 · Art Institute of Chicago',
           text: noteText,
           url: pageUrl,
         }]

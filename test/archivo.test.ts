@@ -3,6 +3,7 @@ import test from 'node:test';
 import { findAll } from '../src/providers/find.ts';
 import { extractGettyScopeNote } from '../src/providers/getty.ts';
 import { searchMuseums } from '../src/providers/museums.ts';
+import { searchOpenLibrary } from '../src/providers/openlibrary.ts';
 import { parseWikidataYear, searchWikidata } from '../src/providers/wikidata.ts';
 import {
   applyChanges,
@@ -44,20 +45,108 @@ void test('extractGettyScopeNote parses Linked Art and SKOS JSON-LD payloads', (
   );
 });
 
-void test('hasAuthoredBio and placeBio preserve existing prose unless explicitly replaced', () => {
-  const emptyNote = '---\ntype: person\n---\n\n## About\n<!-- placeholder comment -->\n\n## Sources\n';
-  assert.equal(hasAuthoredBio(emptyNote, 'About'), false);
+void test('applyChanges and restore protect subsequent user edits (stale preview & safe Undo)', () => {
+  // Planned against an empty note, then applied after the user wrote year: 1918.
+  const plan = planChanges({}, PRESETS.atlas, { year: 1920, wikidata: 'Q123' });
+  const liveFm: Record<string, unknown> = { year: 1918 };
+  const res = applyChanges(liveFm, plan);
 
-  const filled = placeBio(emptyNote, 'German-born weaver trained at the Bauhaus.', 'About', false);
-  assert.match(filled, /## About\n\nGerman-born weaver trained at the Bauhaus\.\n\n## Sources/);
-  assert.equal(hasAuthoredBio(filled, 'About'), true);
+  assert.equal(liveFm.year, 1918);
+  assert.equal(liveFm.wikidata, 'Q123');
+  assert.deepEqual(res.skipped, ['year']);
 
-  // Calling again without replace leaves authored text untouched.
-  assert.equal(placeBio(filled, 'Different text.', 'About', false), filled);
+  // Now simulate explicit replace of 1918 -> 1920, followed by user editing 1920 -> 1922 before Undo.
+  const replacePlan = planChanges({ year: 1918, wikidata: 'Q123' }, PRESETS.atlas, { year: 1920, born: 1899 }, new Set(['year']));
+  const fm2: Record<string, unknown> = { year: 1918, wikidata: 'Q123' };
+  const applied2 = applyChanges(fm2, replacePlan);
+  assert.equal(fm2.year, 1920);
+  assert.equal(fm2.born, 1899);
 
-  // Calling with replace swaps the section cleanly.
-  const replaced = placeBio(filled, 'Revised bio text.', 'About', true);
-  assert.match(replaced, /## About\n\nRevised bio text\.\n\n## Sources/);
+  // User edits year after Archivo wrote it.
+  fm2.year = 1922;
+  const undone = restore(fm2, applied2.applied);
+  assert.equal(fm2.year, 1922);
+  assert.equal(fm2.born, undefined);
+  assert.deepEqual(undone.restored, ['born']);
+  assert.deepEqual(undone.skipped, ['year']);
+});
+
+void test('formatCitation follows the chosen bio passage and placeCitation ignores frontmatter url', () => {
+  const person: FactCandidate = {
+    id: 'wikidata:Q86078',
+    source: 'wikidata',
+    sourceLabel: 'Getty ULAN · Wikidata',
+    evidence: 'exact-id',
+    kind: 'person',
+    title: 'Anni Albers',
+    description: 'Textile artist',
+    bios: [
+      {
+        id: 'wikipedia',
+        label: 'Wikipedia',
+        licence: 'CC BY-SA 4.0',
+        text: 'Anni Albers was a German-born textile artist.',
+        url: 'https://en.wikipedia.org/wiki/Anni_Albers',
+      },
+      {
+        id: 'getty-ulan',
+        label: 'Getty ULAN',
+        licence: 'ODC-By',
+        text: 'American textile designer and printmaker, 1899-1994.',
+        url: 'https://vocab.getty.edu/page/ulan/500012591',
+      },
+    ],
+    wikidata: 'Q86078',
+    url: 'https://en.wikipedia.org/wiki/Anni_Albers',
+    sourceUrl: 'https://www.wikidata.org/wiki/Q86078',
+    secondaryUrl: 'https://vocab.getty.edu/page/ulan/500012591',
+    secondaryLabel: 'Getty ULAN 500012591',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Anni_Albers',
+  };
+
+  // Choosing the Wikipedia bio must cite Wikipedia, not Getty.
+  const wikiCite = formatCitation(person, person.bios[0]);
+  assert.match(wikiCite, /\[Wikipedia\]\(https:\/\/en\.wikipedia\.org\/wiki\/Anni_Albers\)/);
+  assert.doesNotMatch(wikiCite, /Getty ULAN/);
+
+  // Frontmatter `url` matching the citation URL must NOT suppress appending under ## Sources.
+  const noteWithUrlFm = '---\nurl: https://en.wikipedia.org/wiki/Anni_Albers\n---\n\n## About\n\nText.\n\n## Sources\n';
+  const once = placeCitation(noteWithUrlFm, wikiCite, person.bios[0].url ?? '', 'Sources');
+  assert.match(once, /## Sources\n- Anni Albers\./);
+
+  // Second save deduplicates inside ## Sources.
+  assert.equal(placeCitation(once, wikiCite, person.bios[0].url ?? '', 'Sources'), once);
+});
+
+void test('placeBio ignores headings in code blocks, preserves HTML comments, and respects nested headings', () => {
+  const noteWithFenceAndComment = [
+    '---',
+    'type: person',
+    '---',
+    '',
+    '```markdown',
+    '## About',
+    'Inside a code fence.',
+    '```',
+    '',
+    '## About',
+    '<!-- private editorial note -->',
+    '',
+    '## Sources',
+    '',
+  ].join('\n');
+
+  assert.equal(hasAuthoredBio(noteWithFenceAndComment, 'About'), false);
+
+  const inserted = placeBio(noteWithFenceAndComment, 'Real bio text.', 'About', false);
+  // Code fence untouched, HTML comment preserved under real ## About!
+  assert.match(inserted, /```markdown\n## About\nInside a code fence\.\n```/);
+  assert.match(inserted, /## About\n\n<!-- private editorial note -->\n\nReal bio text\.\n\n## Sources/);
+
+  // Replacing an About section with a nested ### subsection replaces cleanly without corrupting ## Sources.
+  const nestedNote = '## About\n\nOld text.\n\n### Early years\n\nDetails.\n\n## Sources\n\n- Ref\n';
+  const replaced = placeBio(nestedNote, 'New overview.', 'About', true);
+  assert.match(replaced, /## About\n\nNew overview\.\n\n## Sources\n\n- Ref/);
 });
 
 void test('proposedValues keeps coordinates off people and applies Atlas preset cleanly', () => {
@@ -89,45 +178,7 @@ void test('proposedValues keeps coordinates off people and applies Atlas preset 
   assert.equal(atlas.mapping.heldIn.property, 'held in');
 });
 
-void test('planChanges, applyChanges, restore and placeCitation work non-destructively', () => {
-  const fm: Record<string, unknown> = { year: 1999, makers: ['[[Josef Albers]]'] };
-  const plan = planChanges(
-    fm,
-    PRESETS.atlas,
-    { wikidata: 'Q6045238', year: 1963, makers: ['[[Josef Albers]]'] },
-  );
-  assert.equal(plan.find(c => c.role === 'wikidata')?.action, 'add');
-  assert.equal(plan.find(c => c.role === 'year')?.action, 'keep');
-  assert.equal(plan.find(c => c.role === 'makers')?.action, 'same');
-
-  const prev = applyChanges(fm, plan);
-  assert.equal(fm.wikidata, 'Q6045238');
-  assert.equal(fm.year, 1999);
-  restore(fm, prev);
-  assert.equal(fm.wikidata, undefined);
-  assert.equal(fm.year, 1999);
-
-  const book: FactCandidate = {
-    id: 'ol:1',
-    source: 'openlibrary',
-    sourceLabel: 'Open Library',
-    evidence: 'search',
-    kind: 'book',
-    title: 'Interaction of Color',
-    description: 'Book',
-    bios: [],
-    makers: ['Josef Albers'],
-    publisher: 'Yale University Press',
-    year: 1963,
-    sourceUrl: 'https://openlibrary.org/works/OL262417W',
-  };
-  const cite = formatCitation(book);
-  const once = placeCitation('# Book\n', cite, book.sourceUrl, 'Sources');
-  assert.match(once, /## Sources\n\n- Josef Albers\. \*Interaction of Color\*\./);
-  assert.equal(placeCitation(once, cite, book.sourceUrl, 'Sources'), once);
-});
-
-void test('providers enrich Wikidata with Getty ULAN and Wikipedia lead bios, plus museums', async () => {
+void test('providers handle Getty/Wikipedia bios, AIC CC BY 4.0 licence, and Open Library ISBN editions', async () => {
   assert.equal(parseWikidataYear('+1899-06-12T00:00:00Z'), 1899);
   assert.equal(parseWikidataYear('-0450-00-00T00:00:00Z'), -450);
 
@@ -177,13 +228,26 @@ void test('providers enrich Wikidata with Getty ULAN and Wikipedia lead bios, pl
             date_start: 1830,
             date_display: 'c. 1830–33',
             medium_display: 'Color woodblock print; oban',
-            short_description: '<p>Iconic woodblock print from Thirty-Six Views of Mount Fuji.</p>',
+            description: '<p>Iconic woodblock print from Thirty-Six Views of Mount Fuji.</p>',
           },
         ],
       };
     }
     if (url.includes('collectionapi.metmuseum.org')) {
       return { objectIDs: [] };
+    }
+    if (url.includes('openlibrary.org/isbn/9780300179354.json')) {
+      return {
+        key: '/books/OL25420389M',
+        title: 'Interaction of Color',
+        publish_date: '2013',
+        publishers: ['Yale University Press'],
+        isbn_13: ['9780300179354'],
+        authors: [{ key: '/authors/OL130967A' }],
+      };
+    }
+    if (url.includes('openlibrary.org/authors/OL130967A.json')) {
+      return { name: 'Josef Albers' };
     }
     return {};
   };
@@ -200,6 +264,7 @@ void test('providers enrich Wikidata with Getty ULAN and Wikipedia lead bios, pl
   assert.equal(wd[0]?.bios[1]?.label, 'Wikipedia');
   assert.equal(wd[0]?.thumbnail, 'https://upload.wikimedia.org/wikipedia/commons/example.jpg');
 
+  // Art Institute of Chicago description text is CC BY 4.0, never CC0.
   const workSub = subjectFrom(
     'The Great Wave off Kanagawa',
     { type: 'work' },
@@ -208,7 +273,20 @@ void test('providers enrich Wikidata with Getty ULAN and Wikipedia lead bios, pl
   const mus = await searchMuseums(fetcher, 'The Great Wave off Kanagawa', workSub, false);
   assert.equal(mus.length, 1);
   assert.equal(mus[0]?.heldIn, 'Art Institute of Chicago');
-  assert.equal(mus[0]?.bios[0]?.text, 'Iconic woodblock print from Thirty-Six Views of Mount Fuji.');
+  assert.equal(mus[0]?.bios[0]?.licence, 'CC BY 4.0 · Art Institute of Chicago');
+
+  // Open Library ISBN lookup resolves the exact reprint edition (2013), not a work's 1963 first edition.
+  const bookSub = subjectFrom(
+    'Interaction of Color',
+    { type: 'book', isbn: '978-0-300-17935-4' },
+    { wikidata: 'wikidata', isbn: 'isbn', doi: 'doi', makers: 'makers' },
+  );
+  const ol = await searchOpenLibrary(fetcher, 'Interaction of Color', bookSub, false);
+  assert.equal(ol.length, 1);
+  assert.equal(ol[0]?.evidence, 'exact-id');
+  assert.equal(ol[0]?.year, 2013);
+  assert.equal(ol[0]?.publisher, 'Yale University Press');
+  assert.deepEqual(ol[0]?.makers, ['Josef Albers']);
 
   const all = await findAll(fetcher, 'Anni Albers', personSub, {
     lang: 'en',
